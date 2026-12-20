@@ -1,0 +1,86 @@
+@keyframes appear-up {
+  from { opacity: 0; translate: 0 9px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes icon-in {
+  from { opacity: 0; scale: .7; rotate: -7deg; }
+  66% { opacity: 1; scale: 1.06; rotate: 1deg; }
+  to { opacity: 1; scale: 1; rotate: 0deg; }
+}
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(min(22%, 105px)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes shade-in {
+  from { background-color: transparent; backdrop-filter: blur(0); -webkit-backdrop-filter: blur(0); }
+  to { background-color: #2a221d59; backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); }
+}
+@keyframes segment-in {
+  from { opacity: .55; transform: scale(.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --settle: cubic-bezier(.2, .8, .2, 1);
+    --spring: cubic-bezier(.24, 1.48, .36, 1);
+  }
+
+  .launch :is(.brand, .top button, .monthbar, .week button, .summary div, .scroller, .tabs button) {
+    animation: appear-up 340ms var(--settle) var(--delay, 0ms) backwards;
+  }
+  .launch .logo { animation: icon-in 450ms var(--settle) backwards; }
+  .launch .today { --delay: 45ms; }
+  .launch .top .icon { --delay: 70ms; }
+  .launch .monthbar { --delay: 85ms; }
+  .launch .week button { --delay: calc(105ms + var(--index, 0) * 16ms); }
+  .launch .summary div { --delay: calc(180ms + var(--index, 0) * 28ms); }
+  .launch .scroller { --delay: 220ms; }
+  .launch .tabs button { --delay: calc(155ms + var(--index, 0) * 24ms); }
+  .launch .tabs svg { animation: icon-in 355ms var(--settle) var(--delay) backwards; }
+  .launch :is(.week, .summary, .tabs) > :nth-child(2) { --index: 1; }
+  .launch :is(.week, .summary, .tabs) > :nth-child(3) { --index: 2; }
+  .launch :is(.week, .tabs) > :nth-child(4) { --index: 3; }
+  .launch :is(.week, .tabs) > :nth-child(5) { --index: 4; }
+  .launch .week > :nth-child(6) { --index: 5; }
+  .launch .week > :nth-child(7) { --index: 6; }
+
+  button {
+    transition: scale 330ms var(--spring), opacity 170ms ease-out,
+                color 180ms ease-out, background-color 180ms ease-out, box-shadow 180ms ease-out;
+  }
+  button:is(:active, .pressed):enabled {
+    transition-duration: 85ms;
+    transition-timing-function: ease-out;
+    scale: .966;
+    opacity: .81;
+  }
+  :is(.tabs, .week, .grid) button:is(:active, .pressed):enabled,
+  button.icon:is(:active, .pressed):enabled { scale: .89; }
+  button:is(.row, .event):is(:active, .pressed):enabled { scale: .985; }
+  .segment .chosen { animation: segment-in 250ms var(--spring); }
+
+  input, textarea, select {
+    transition: border-color 180ms, background-color 180ms, box-shadow 220ms var(--settle);
+  }
+  :is(input, textarea, select):focus {
+    outline: 2px solid transparent;
+    border-color: #e78958;
+    box-shadow: 0 0 0 3px #f1925129;
+  }
+
+  #sheet[open] { animation: sheet-in 335ms var(--settle); }
+  #sheet[open]::backdrop {
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
+    animation: shade-in 260ms ease-out;
+  }
+  #sheet[open][inert]::backdrop {
+    animation: shade-in 160ms ease-in reverse forwards;
+  }
+  #notice:not(:empty) { animation: appear-up 260ms var(--settle); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.pressed:enabled { opacity: .8; }
+}

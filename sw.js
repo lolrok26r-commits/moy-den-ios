@@ -1,8 +1,8 @@
 const prefix = 'atelier-' + self.registration.scope
-const cacheName = prefix + 'v1'
-const assets = ['./', './index.html', './style.css', './forms.css', './icon.png', './app.js', './manifest.webmanifest']
+const cacheName = prefix + 'v2'
+const assets = ['./', './index.html', './style.css', './forms.css', './motion.css', './motion.js', './icon.png', './app.js', './manifest.webmanifest']
 self.addEventListener('install', event => event.waitUntil(
-  caches.open(cacheName).then(cache => cache.addAll(assets)).then(() => self.skipWaiting())
+  caches.open(cacheName).then(cache => cache.addAll(assets.map(url => new Request(url,{cache:'reload'})))).then(() => self.skipWaiting())
 ))
 self.addEventListener('activate', event => event.waitUntil((async () => {
   for (const name of await caches.keys()) {

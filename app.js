@@ -50,7 +50,7 @@ function commit(next) {
     localStorage.setItem(storageKey,data)
     snapshot=data
     db=next
-    sheet.close()
+    motion.closeSheet()
     return true
   } catch {
     alert('Сохранение не удалось. Проверьте свободное место и доступ к хранилищу.')
@@ -70,7 +70,10 @@ function totals(items) {
 }
 function summary(items) {
   const t=totals(items)
-  return `<div class="summary">${['Доходы','Расходы','Прибыль'].map((label,i)=>`<div><small>${label}</small><strong>${rub([t.income,t.expense,t.income-t.expense][i])}</strong></div>`).join('')}</div>`
+  const values = {'Доходы':t.income,'Расходы':t.expense,'Прибыль':t.income-t.expense}
+  const cells = Object.entries(values).map(([label,amount]) =>
+    `<div><small>${label}</small><strong data-amount="${amount}">${rub(amount)}</strong></div>`)
+  return `<div class="summary">${cells.join('')}</div>`
 }
 const arrows = (prefix='') => `<div class="arrows">${iconBtn('left','Назад',prefix+'left')}${iconBtn('right','Вперёд',prefix+'right')}</div>`
 function calendar() {
@@ -126,7 +129,8 @@ function more(){
   <h2>Установка на iPhone</h2><p>В Safari нажмите «Поделиться» → «На экран Домой» → «Открыть как веб-приложение». Начните вести записи после запуска с иконки.</p>
   <p id="offline">Проверяем доступ без интернета…</p></section>`
 }
-function render(position) {
+function render(position,changed) {
+  app.classList.remove("launch")
   const tabs={calendar:'Календарь',money:'Финансы',plus:'Добавить',people:'Клиенты',more:'Ещё'}
   app.innerHTML=`<header class="top"><div class="brand"><span class="logo"></span>Мой день</div>${button('today','Сегодня','today')}${iconBtn('search','Поиск')}</header>
   <main>${({calendar,money:finance,people:clients,more})[page]()}</main>
@@ -137,6 +141,7 @@ function render(position) {
     scroll.scrollTop=position??Math.max(0,(first.length?Math.min(...first):480)*1.8-8)
     updateNow()
   }
+  motion.render(changed)
   if(page==='more' && navigator.serviceWorker) navigator.serviceWorker.ready.then(()=>{
     const info=document.querySelector('#offline')
     if(info) info.textContent='✓ Приложение доступно без интернета'
@@ -144,8 +149,7 @@ function render(position) {
 }
 function show(title,body) {
   sheet.innerHTML=`<div class="sheethead"><h2>${escapeHTML(title)}</h2>${iconBtn('close','Закрыть')}</div>${body}`
-  if(!sheet.open) sheet.showModal()
-  sheet.scrollTop=0
+  motion.openSheet()
 }
 function monthGrid() {
   const first=monday(picker.slice(0,7)+'-01')
@@ -234,7 +238,7 @@ function itemForm(type,item,slot,client) {
     if(!commit({clients,items:[...items,entry]})) return
     day=entry.day
     if(visit) page='calendar'
-    render(visit?Math.max(0,entry.start*1.8-55):undefined)
+    render(visit?Math.max(0,entry.start*1.8-55):undefined,{id:entry.id,payment:!!item?.pay!==!!entry.pay})
     if(e.submitter?.value==='again') itemForm(type)
     else toast(visit&&entry.pay?'✓ Оплачено':'Сохранено')
   }
@@ -260,14 +264,14 @@ document.addEventListener('click',e=>{
   if(!target) {
     const schedule=e.target.closest('.schedule')
     if(schedule) itemForm('visit',null,Math.max(0,Math.min(1425,Math.floor((e.clientY-schedule.getBoundingClientRect().top-14)/27)*15)))
-    if(e.target===sheet && e.clientY<sheet.getBoundingClientRect().top) sheet.close()
+    if(e.target===sheet && e.clientY<sheet.getBoundingClientRect().top) motion.closeSheet()
     return
   }
   const [action,id]=target.dataset.do.split(':')
   switch(action){
     case 'calendar':case 'money':case 'people':case 'more':page=action;break
     case 'today':day=today();if(page!=='money') page='calendar';break
-    case 'date':day=id;sheet.close();break
+    case 'date':day=id;motion.closeSheet();break
     case 'period':period=id;break
     case 'left':case 'right':{
       const n=action==='left'?-1:1
@@ -276,7 +280,7 @@ document.addEventListener('click',e=>{
       else day=moveMonth(day,period==='year'?12*n:n)
       break
     }
-    case 'close':return sheet.close()
+    case 'close':return motion.closeSheet()
     case 'picker':picker=day;return monthGrid()
     case 'pickleft':case 'pickright':picker=moveMonth(picker,action==='pickleft'?-1:1);return monthGrid()
     case 'plus':return show('Добавить · '+pretty(day),button('visit','Запись клиента','primary')+button('expense','Расход','secondary')+button('income','Доход','secondary'))
