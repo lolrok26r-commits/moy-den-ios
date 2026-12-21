@@ -5,7 +5,7 @@ const storageKey = 'atelier-v1:' + new URL('./', location.href).pathname
 const pad = (n) => String(n).padStart(2, '0')
 const dateKey = (d) => [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
 const today = () => dateKey(new Date())
-const asDate = (day) => new Date(day + 'T12:00:00')
+const asDate = (day) => new Date((day.length > 10 ? '+0' : '') + day + 'T12:00:00')
 function shift(day, n) {
   const d = asDate(day)
   d.setDate(d.getDate() + n)
@@ -14,8 +14,9 @@ function shift(day, n) {
 const monday = (day) => shift(day, -((asDate(day).getDay() + 6) % 7))
 const pretty = (day, options = { day: 'numeric', month: 'short' }) =>
   asDate(day).toLocaleDateString('ru-RU', options)
-const rub = (amount) =>
-  hiddenMoney ? '•••' : (amount / 100).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽'
+const rubles = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2, useGrouping: true })
+const rub = amount => hiddenMoney ? '•••' : rubles.format(amount / 100) + '\u00a0₽'
+const amountInput = cents => String(cents / 100).replace('.', ',')
 const escapeHTML = (value) =>
   String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -24,7 +25,8 @@ const escapeHTML = (value) =>
     .replaceAll('"', '&quot;')
 const time = (minutes) => pad(Math.floor(minutes / 60)) + ':' + pad(minutes % 60)
 const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
-const wallets = { cash: 'Наличные', card: 'Карта' }
+const wallets = { cash: 'Наличные', card: 'Карта', sbp: 'СБП' }
+const methods = Object.keys(wallets)
 const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const periods = { day: 'День', week: 'Неделя', month: 'Месяц', year: 'Год' }
 const paths = {
@@ -46,7 +48,7 @@ const paths = {
 const icon = (name) =>
   `<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 const button = (action, label, cls = 'row') =>
-  `<button type="button" ${cls === 'quick' ? 'aria-label="Оплата визита"' : cls === 'drag' ? 'aria-label="Перенести визит"' : ''} class="${cls}" data-do="${action}">${label}</button>`
+  `<button type="button" ${cls === 'quick' ? `aria-label="${label === '₽' ? 'Оплата визита' : 'Оплачено, изменить платёж'}"` : cls === 'drag' ? 'aria-label="Перенести визит"' : ''} class="${cls}" data-do="${action}">${label}</button>`
 const iconBtn = (name, label, action = name) =>
   `<button type="button" class="icon" aria-label="${label}" data-do="${action}">${icon(name)}</button>`
 let day = today(),
@@ -73,10 +75,14 @@ const statusNames = {
 const active = (x) => !['cancel', 'missed'].includes(x.status)
 const paid = (x) => x.payments?.reduce((s, p) => s + p.amount, 0) ?? (x.pay ? x.amount : 0)
 const payments = (x) => x.payments ?? (x.pay ? [{ day: x.day, pay: x.pay, amount: x.amount }] : [])
-const cashFlow = () => db.items.flatMap((x) => payments(x).map((p) => ({ ...x, ...p })))
+const cashFlow = () => db.items.flatMap((x) => payments(x).map((p, paymentIndex) => ({ ...x, ...p, paymentIndex })))
 const sum = (list, fn) => list.reduce((s, x) => s + fn(x), 0)
-const amountOf = (v) =>
-  /^\d{1,9}([.,]\d{1,2})?$/.test(v.trim()) ? Math.round(Number(v.replace(',', '.')) * 100) : 0
+function amountOf(v) {
+  const raw = v.trim()
+  if (!/^(?:\d{1,9}|\d{1,3}(?:[ \u00a0\u202f]\d{3}){1,2})(?:[.,]\d{1,2})?$/.test(raw)) return 0
+  const [whole, fraction = ''] = raw.replace(/[ \u00a0\u202f]/g, '').split(/[.,]/)
+  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+}
 const work = (d) => db.hours?.[(asDate(d).getDay() + 6) % 7] ?? [540, 1200]
 const events = (d) =>
   db.items
@@ -111,13 +117,13 @@ function conflict(d, t, len, exclude) {
 let undoData,
   toastTimer,
   dirty = false
-function toast(message) {
+function toast(message, reversible = false) {
   notice.textContent = message + ' '
-  if (undoData) notice.insertAdjacentHTML('beforeend', button('undo', 'Отменить', 'undo'))
+  if (undoData && reversible) notice.insertAdjacentHTML('beforeend', button('undo', 'Отменить', 'undo'))
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (notice.textContent = ''), 5500)
+  toastTimer = setTimeout(() => (notice.textContent = ''), 3200)
 }
-function commit(next, undo = false) {
+function commit(next, undo = false, message = 'Сохранено') {
   try {
     if (localStorage.getItem(storageKey) !== snapshot) {
       alert('Данные изменились в другом окне. Обновите страницу перед сохранением.')
@@ -134,7 +140,7 @@ function commit(next, undo = false) {
     snapshot = data
     db = next
     motion.closeSheet()
-    toast(undo ? 'Действие отменено' : 'Сохранено')
+    toast(undo ? 'Действие отменено' : message, !undo)
     return true
   } catch {
     alert('Сохранение не удалось. Проверьте свободное место и доступ к хранилищу.')
@@ -143,7 +149,7 @@ function commit(next, undo = false) {
 }
 const clientName = (id) => db.clients.find((c) => c.id === id)?.name || ''
 function totals(items) {
-  const result = { income: 0, expense: 0, cash: 0, card: 0 }
+  const result = { income: 0, expense: 0, ...Object.fromEntries(methods.map(k => [k, 0])) }
   for (const item of items) {
     if (!item.pay) continue
     const expense = item.type === 'expense'
@@ -164,9 +170,15 @@ function summary(items) {
 const arrows = (prefix = '') =>
   `<div class="arrows">${iconBtn('left', 'Назад', prefix + 'left')}${iconBtn('right', 'Вперёд', prefix + 'right')}</div>`
 function show(title, body) {
+  const previousHeight = sheet.offsetHeight
+  sheet.setAttribute('aria-labelledby', 'sheet-title')
+  sheet.classList.toggle('add-menu', title.startsWith('Добавить ·'))
   dirty = false
-  sheet.innerHTML = `<div class="sheethead"><h2>${escapeHTML(title)}</h2>${iconBtn('close', 'Закрыть')}</div>${body}`
-  motion.openSheet()
+  sheet.innerHTML = `<div class="sheethead"><h2 id="sheet-title" tabindex="-1" autofocus>${escapeHTML(title)}</h2>${iconBtn('close', 'Закрыть')}</div>${body}`
+  sheet.classList.toggle('searching', !!sheet.querySelector('#results'))
+  const phone = sheet.querySelector('input[name=phone]')
+  if (phone) bindPhone(phone)
+  motion.openSheet(previousHeight)
 }
 function monthGrid() {
   const first = monday(picker.slice(0, 7) + '-01')
@@ -264,6 +276,9 @@ app.addEventListener('pointerdown', (e) => {
       }
 })
 
+function durationText(n) {
+  return [n >= 60 && Math.floor(n / 60) + ' ч', n % 60 && n % 60 + ' мин'].filter(Boolean).join(' ')
+}
 function calendar() {
   const list = events(day),
     visits = list.filter((x) => x.type === 'visit'),
@@ -289,7 +304,7 @@ function calendar() {
     const state = block
       ? 'Перерыв'
       : complete
-        ? '✓ Оплачено'
+        ? ''
         : paid(x)
           ? 'Осталось ' + rub(x.amount - paid(x))
           : ''
@@ -300,11 +315,11 @@ function calendar() {
  ${button(
    'edit:' + x.id,
    `<time>${time(x.start)}</time><span class="copy"><b>${esc(block ? x.title : clientName(x.client))}</b>
- <small>${block ? time(end(x)) : esc(x.title) + ' · ' + rub(x.amount)}</small>
+ <small>${block ? time(end(x)) : '<span class="service-name">' + esc(x.title) + '</span><span class="price">' + rub(x.amount) + '</span>'}</small>
  <span class="status">${[state, x.status && x.status !== 'planned' ? statusNames[x.status] : ''].filter(Boolean).join(' · ')}</span></span>`,
    'event ' + (complete ? 'paid' : ''),
  )}
- ${block ? '' : button('quick:' + x.id, complete ? '✓' : '₽', 'quick')}
+ ${block ? '' : button('quick:' + x.id, complete ? '<span aria-hidden="true">✓</span>' : '₽', 'quick')}
  </div>`,
     }
   })
@@ -314,7 +329,7 @@ function calendar() {
       finish: b,
       html: button(
         'slot:' + a,
-        `<time>${time(a)}</time><span class="copy">Свободно до ${time(b)}<small>${b - a} мин</small></span><i>${icon('plus')}</i>`,
+        `<time>${time(a)}</time><span class="copy">Свободно до ${time(b)}<small>${durationText(b - a)}</small></span><i>${icon('plus')}</i>`,
         'gap',
       ),
     })
@@ -330,24 +345,39 @@ function calendar() {
  <div class="week">${week}</div>
  <div class="stats">${button('details', clientsCount(visits.length), '')}${button('details', rub(net.income), '')}${button('windows', windowCount(intervals.length), '')}</div></header>
  <section class="scroller"><div class="schedule">
- ${!visits.length ? button('visit', '＋ Записать клиента', 'secondary') : ''}
- ${work(day)[1] === 0 ? '<p>Выходной</p>' : ''}
+ ${!visits.length ? `<div class="empty-day"><b>${work(day)[1] ? 'На этот день записей нет' : 'Выходной'}</b>${button('visit', icon('plus') + ' Записать клиента', 'secondary')}</div>` : ''}
  ${timeline ? hourly(list) : lines.map((l) => l.html).join('')}
- ${button('windows', 'Найти свободное время', 'secondary')}
  ${db.items.some((x) => x.day === day && !active(x)) ? button('details', 'Отмены и неявки', 'row') : ''}
  </div></section>`
 }
 function render(position, changed) {
-  app.classList.remove('launch')
   const tabs = { calendar: 'День', money: 'Финансы', plus: 'Добавить', people: 'Клиенты', more: 'Ещё' }
+  const finishMove = changed?.payment && page === 'calendar' ? motion.track(app, '.schedule > *') : null
   const oldX = app.querySelector('.week .selected b')?.getBoundingClientRect().left
-  app.innerHTML = `<main>${{ calendar, money: finance, people: clients, more }[page]()}</main>
+  if (page === 'money' && app.querySelector('.segment')) {
+    updateFinance()
+    return
+  }
+  if (!app.querySelector('main')) app.innerHTML = `<main></main>
  <nav class="tabs">${Object.entries(tabs)
    .map(
      ([k, v]) =>
        `<button data-do="${k}" aria-label="${v}" class="${k === page ? 'active' : k === 'plus' ? 'plus' : ''}">${icon(k)}${k === 'plus' ? '' : v}</button>`,
    )
    .join('')}</nav>`
+  const nav = app.querySelector('.tabs')
+  const main = app.querySelector('main')
+  main.innerHTML = { calendar, money: finance, people: clients, more }[page]()
+  for (const tab of nav.children) {
+    const active = tab.dataset.do === page
+    tab.classList.toggle('active', active)
+    if (active) tab.setAttribute('aria-current', 'page')
+    else tab.removeAttribute('aria-current')
+  }
+  motion.selectTab(nav)
+  const moreTab = nav.querySelector('[data-do=more]')
+  moreTab.classList.toggle('due', !!reminder())
+  moreTab.setAttribute('aria-label', reminder() ? 'Ещё, пора сохранить копию' : 'Ещё')
   const scroll = app.querySelector('.scroller,.panel'),
     key = page === 'calendar' ? day : page
   const target = changed?.id && app.querySelector('[data-do="edit:' + changed.id + '"]')
@@ -372,6 +402,7 @@ function render(position, changed) {
     clearTimeout(timer)
     timer = setTimeout(() => scroll.parentNode?.classList.remove('moving'), 300)
   }
+  finishMove?.()
   motion.render(changed)
   const lens = app.querySelector('.week .selected b')
   if (lens && oldX && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -385,27 +416,37 @@ function render(position, changed) {
         { duration: 285, easing: 'cubic-bezier(.22,.85,.35,1.08)' },
       )
   }
-  if (page === 'calendar' && reminder()) app.querySelector('[data-do="more"]').classList.add('due')
   if (page === 'more' && navigator.serviceWorker)
     navigator.serviceWorker.ready.then(() => {
       const info = document.querySelector('#offline')
       if (info) info.textContent = '✓ Доступно без интернета'
     })
 }
-function row(x) {
+function row(x, outstanding = false) {
   const visit = x.type === 'visit',
     spend = x.type === 'expense'
-  const title = (visit ? clientName(x.client) + ' · ' : '') + x.title
-  return button(
-    'edit:' + x.id,
-    `<span>${esc(title)}<small>${pretty(x.day)} ${visit ? time(x.start) : ''} · ${x.type === 'block' ? 'Перерыв' : !active(x) ? statusNames[x.status] : x.payments && paid(x) < x.amount ? 'Внесено ' + rub(paid(x)) : wallets[x.pay] || 'Ожидает оплаты'}</small></span><b class="${spend ? 'out' : x.pay ? 'in' : ''}">${x.type === 'block' ? '' : (spend ? '−' : x.pay ? '+' : '') + rub(x.amount)}</b>`,
-  )
+  const title = visit ? clientName(x.client) : x.title
+  const operation = Number.isInteger(x.paymentIndex)
+  const partial = visit && !operation && paid(x) > 0 && paid(x) < x.amount
+  const action = outstanding ? 'quick:' + x.id : visit && operation
+    ? 'adjust:' + x.id + ':' + x.paymentIndex : 'edit:' + x.id
+  const note = x.type === 'block' ? 'Перерыв' : !active(x) && !operation ? statusNames[x.status]
+    : !operation && paid(x) && paid(x) < x.amount ? 'Внесено ' + rub(paid(x))
+    : wallets[x.pay] || 'Ожидает оплаты'
+  const amount = (outstanding || partial) ? 'Осталось ' + rub(x.amount - paid(x)) : x.type === 'block' ? ''
+    : (spend ? '−' : x.pay ? '+' : '') + rub(x.amount)
+  const tone = (outstanding || partial) ? 'status' : spend ? 'out' : x.pay ? 'in' : ''
+  return button(action,
+    `<span class="row-title">${esc(title)}</span>${visit ? '<span class="row-service">' + esc(x.title) + '</span>' : ''}
+     <small>${pretty(x.day)} ${visit && !operation ? time(x.start) : ''} · ${note}</small><b class="${tone}">${amount}</b>`,
+    'row record' + (partial || outstanding || amount.length > 11 ? ' stacked' : ''))
+
 }
-function rows(items) {
+function rows(items, outstanding = false) {
   return (
     items
       .sort((a, b) => b.day.localeCompare(a.day) || (b.start || 0) - (a.start || 0))
-      .map(row)
+      .map(x => row(x, outstanding))
       .join('') || '<p class="empty">Пока нет операций</p>'
   )
 }
@@ -416,11 +457,37 @@ function bounds(d) {
   const a = period === 'year' ? d.slice(0, 4) + '-01-01' : d.slice(0, 7) + '-01'
   return [a, moveMonth(a, period === 'year' ? 12 : 1)]
 }
+// Keep the scroll container, selected control and glass surfaces mounted.
+function updateFinance() {
+  const panel = app.querySelector('.panel')
+  const next = document.createElement('template')
+  next.innerHTML = finance()
+  const segment = panel.querySelector('.segment')
+  segment.style.cssText = next.content.querySelector('.segment').style.cssText
+  for (const button of segment.children) {
+    const selected = button.dataset.do === 'period:' + period
+    button.classList.toggle('chosen', selected)
+    button.setAttribute('aria-pressed', selected)
+  }
+  for (const selector of ['.head [data-do="privacy"]', '.datebar .month', '.profit', '.plot',
+    '.balance .pair', 'details', '.operations']) {
+    const old = panel.querySelector(selector)
+    const fresh = next.content.querySelector(selector)
+    if (old.open) fresh.open = true
+    if (old.isEqualNode(fresh)) continue
+    if (selector.startsWith('.head')) old.replaceWith(fresh)
+    else {
+      old.replaceChildren(...fresh.childNodes)
+      motion.refresh(old)
+    }
+  }
+}
 function finance() {
   const [a, b] = bounds(day),
     [prev] = bounds(shift(a, -1)),
     flow = cashFlow()
-  const inside = (x) => x.day >= a && x.day < b
+  // A four-digit ISO date sorts before the exclusive boundary in year 10000 only by length.
+  const inside = (x) => x.day >= a && (b.length > 10 || x.day < b)
   const items = flow.filter(inside),
     t = totals(items),
     profit = t.income - t.expense
@@ -429,27 +496,28 @@ function finance() {
   const visits = db.items.filter((x) => inside(x) && x.type === 'visit' && active(x))
   const title =
     period === 'week'
-      ? pretty(a) + ' – ' + pretty(shift(b, -1))
+      ? pretty(a) + ' – ' + pretty(b.length > 10 ? '9999-12-31' : shift(b, -1))
       : pretty(a, {
           year: 'numeric',
           month: period === 'year' ? undefined : 'long',
           day: period === 'day' ? 'numeric' : undefined,
         })
+  const outstanding = sum(visits, (x) => x.amount - paid(x))
   const groups = new Map()
   for (const x of items) if (x.type === 'visit') groups.set(x.title, (groups.get(x.title) || 0) + x.amount)
   return `<section class="panel"><div class="head"><h1>Финансы</h1>${eye()}${iconBtn('search', 'Поиск')}</div>
- <div class="segment">${Object.entries(periods)
-   .map(([k, v]) => button('period:' + k, v, k === period ? 'chosen' : ''))
+ <div class="segment" style="--index:${Object.keys(periods).indexOf(period)}">${Object.entries(periods)
+   .map(([k, v]) => `<button data-do="period:${k}" class="${k === period ? 'chosen' : ''}" aria-pressed="${k === period}">${v}</button>`)
    .join('')}</div>
  <div class="datebar">${iconBtn('left', 'Назад')}${button('picker', title, 'month')}${iconBtn('right', 'Вперёд')}</div>
  <div class="glass balance">Прибыль
- <div class="profit"><strong>${rub(profit)}</strong>${before && !hiddenMoney ? `<small class="${profit >= before ? 'in' : 'out'}">${profit >= before ? '↗' : '↘'} ${Math.abs(((profit - before) * 100) / before).toFixed(1)}%</small>` : ''}</div>
- ${hiddenMoney ? '' : chart(a, b, items)}
+ <div class="profit"><strong>${rub(profit)}</strong>${before && !hiddenMoney ? `<small class="${profit >= before ? 'in' : 'out'}">${profit >= before ? '↗' : '↘'} ${Math.abs(((profit - before) * 100) / before).toFixed(1).replace('.', ',')}%</small>` : ''}</div>
+ <div class="plot">${hiddenMoney ? '' : chart(a, b, items)}</div>
  <div class="pair"><span>Доходы<b>${rub(t.income)}</b></span><span>Расходы<b>${rub(t.expense)}</b></span></div></div>
  <div class="pair">${button('expense', '− Расход', 'secondary')}${button('income', '＋ Доход', 'secondary')}</div>
- <details><summary>Аналитика · ожидается ${rub(sum(visits, (x) => x.amount - paid(x)))}</summary>
+ <details><summary>Аналитика${outstanding ? " · ожидается " + rub(outstanding) : ""}</summary>
  <p>Прибыль за прошлый период · ${rub(before)}</p>
- <p>Прибыль по способу оплаты<br>Наличные ${rub(t.cash)} · Карта ${rub(t.card)}</p>
+ <p>По способам оплаты, за вычетом расходов<br>${methods.map(k => wallets[k] + ' · ' + rub(t[k])).join('<br>')}</p>
  <p>Визитов · ${visits.length}<br>Средняя стоимость · ${rub(visits.length ? Math.round(sum(visits, (x) => x.amount) / visits.length) : 0)}</p>
  <h3>Оплаты по услугам</h3>${
    [...groups]
@@ -457,19 +525,19 @@ function finance() {
      .map(([k, v]) => `<p>${esc(k)} · ${rub(v)}</p>`)
      .join('') || 'Нет оплат'
  }
- <h3>Ожидаются</h3>${rows(visits.filter((x) => paid(x) < x.amount))}</details>
- <h2>Операции</h2>${rows(items)}</section>`
+ <h3>Ожидаются</h3>${rows(visits.filter((x) => paid(x) < x.amount), true)}</details>
+ <h2>Операции</h2><div class="operations">${rows(items)}</div></section>`
 }
 function chart(a, b, items) {
   let points = [],
     total = 0
   const year = period === 'year'
-  for (let d = a; d < b; d = year ? moveMonth(d, 1) : shift(d, 1)) {
+  for (let d = a; d.length === 10 && (b.length > 10 || d < b); d = year ? moveMonth(d, 1) : shift(d, 1)) {
     const chunk = items.filter((x) => x.day.startsWith(year ? d.slice(0, 7) : d))
     if (period === 'day') {
       for (const x of chunk) {
         total += x.type === 'expense' ? -x.amount : x.amount
-        points.push([esc(x.title), total])
+        points.push([x.title, total])
       }
     } else {
       const t = totals(chunk)
@@ -481,17 +549,32 @@ function chart(a, b, items) {
   const values = [0, ...points.map((x) => x[1])],
     hi = Math.max(...values),
     lo = Math.min(...values)
-  const line = values
-    .map((v, i) => [(i * 320) / points.length, 76 - (68 * (v - lo)) / (hi - lo || 1)].join(','))
-    .join(' ')
-  return `<div class="chart"><svg viewBox="0 0 320 82" aria-label="Прибыль нарастающим итогом"><defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="#ffab70" stop-opacity=".45"/><stop offset="1" stop-color="#ffbb99" stop-opacity=".04"/></linearGradient></defs>
- <polygon fill="url(#wash)" points="0,82 ${line} 320,82"/><polyline fill="none" stroke="#dc7134" stroke-linejoin="round" stroke-width="2.3" points="${line}" pathLength="1"/></svg>
- <output></output><input type="range" min="0" max="${points.length - 1}" aria-label="Значение графика" data-points="${esc(JSON.stringify(points.map(([d, v]) => d + ' · ' + rub(v))))}"></div>`
+  const y = v => 76 - (68 * (v - lo)) / (hi - lo || 1)
+  const line = values.map((v, i) => [(i * 320) / points.length, y(v)].join(',')).join(' ')
+  const start = period === 'day' ? 'Начало дня' : 'Начало периода'
+  const labels = [start + ' · ' + rub(0), ...points.map(([label,v],i) =>
+    (period === 'day' ? '№' + (i + 1) + ' ' : '') + label + ' · ' + rub(v))]
+  const last = labels.at(-1)
+  const shortLabels = labels.map((label,i) => period === 'day' && i > 0 ? '№' + i + ' · ' + rub(values[i]) : label)
+  return `<div class="chart">
+    <svg viewBox="0 0 320 82" preserveAspectRatio="none" aria-hidden="true">
+      <defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="#dc7134" stop-opacity=".18"/><stop offset="1" stop-color="#dc7134" stop-opacity=".02"/></linearGradient></defs>
+      <path d="M0 ${y(0)} H320" stroke="#857d79" stroke-dasharray="3 4" stroke-width="1"/>
+      <polygon fill="url(#wash)" points="0,${y(0)} ${line} 320,${y(0)}"/>
+      <polyline fill="none" stroke="#b65324" stroke-linejoin="round" stroke-width="2.3" points="${line}"/>
+      <circle cx="320" cy="${y(total)}" r="3.5" fill="#a74115"/>
+    </svg>
+    <div class="chart-label"><span>${period === 'day' ? 'По операциям' : esc(points[0][0])}</span>
+      <output for="plot-range">${esc(shortLabels.at(-1))}</output></div>
+    <input type="range" id="plot-range" min="0" max="${points.length}" value="${points.length}"
+      aria-label="Прибыль нарастающим итогом, ${periods[period]}" aria-valuetext="${esc(last)}"
+      data-display="${esc(JSON.stringify(shortLabels))}" data-levels="${JSON.stringify(values.map(y))}" data-points="${esc(JSON.stringify(labels))}">
+  </div>`
 }
 function clients() {
   const list = db.wait || []
   return `<section class="panel"><div class="head"><h1>Клиенты</h1>${iconBtn('plus', 'Новый клиент', 'client')}</div>
- <input id="filter" placeholder="Имя или телефон" type="search">
+ <input id="filter" aria-label="Поиск клиентов" placeholder="Имя или телефон" type="search"><p id="no-client" hidden>Клиент не найден</p>
  ${button('waitlist', 'Лист ожидания · ' + list.length + icon('right'))}
  ${
    [...db.clients]
@@ -499,26 +582,27 @@ function clients() {
      .map((c) =>
        button(
          'profile:' + c.id,
-         `<span>${esc(c.name)}<small>${esc(c.phone)}</small></span>${icon('right')}`,
+         `<span>${esc(c.name)}<small>${esc(displayPhone(c.phone))}</small></span>${icon('right')}`,
          'row person',
        ),
      )
      .join('') || '<p>Добавьте первого клиента или создайте запись в календаре.</p>'
  }
- ${button('client', '＋ Новый клиент', 'secondary')}</section>`
+ ${!db.clients.length ? button('client', '＋ Новый клиент', 'secondary') : ''}</section>`
 }
 function profile(uid) {
   const c = find('clients', uid),
     history = db.items.filter((x) => x.client === uid)
-  const tel = c.phone.replace(/[^+0-9]/g, '')
+  const longName = c.name.length > 24
+  const tel = nationalPhone(c.phone) ? '+' + phoneKey(c.phone) : ''
   show(
-    c.name,
-    `<p><a href="tel:${tel}">${esc(c.phone)}</a><br>${esc(c.note)}</p>
+    longName ? 'Клиент' : c.name,
+    `${longName ? '<h3 class="profile-name">' + esc(c.name) + '</h3>' : ''}<p>${tel ? '<a href="tel:' + tel + '">' + displayPhone(c.phone) + '</a>' : esc(c.phone)}<br>${esc(c.note)}</p>
  ${button('book:' + uid, '＋ Записать', 'primary')}
  ${history.some(active) ? button('repeat:' + uid, 'Повторить последний визит', 'secondary') : ''}
  ${button('wait:' + uid, 'В лист ожидания', 'secondary')}
  ${button('client:' + uid, 'Изменить данные', 'secondary')}
- <h2>Визиты · ${rub(sum(history, paid))}</h2>${rows(history)}`,
+ <h2 class="history-total">Визиты <span>${rub(sum(history, paid))}</span></h2>${rows(history)}`,
   )
 }
 function clientForm(id) {
@@ -532,23 +616,129 @@ function clientForm(id) {
     const data = Object.fromEntries(new FormData(e.target))
     data.name = data.name.trim()
     if (!data.name) return alert('Введите имя')
+    if (!validPhone(e.target.elements.phone)) return
+    const digits = phoneKey(data.phone)
+    if (digits && db.clients.some(x => x.id !== id && phoneKey(x.phone) === digits)
+      && !confirm('Этот номер уже указан у другого клиента. Сохранить ещё одного клиента?')) return
     const next = { ...data, id: id || crypto.randomUUID() }
     if (commit({ ...db, clients: [...db.clients.filter((c) => c.id !== id), next] })) render()
   }
 }
 
-const dateField = (d) => field('Дата', 'day', d, 'type="date" required min="1900-01-01" max="9999-12-31"')
+// Keep the native date control and ISO form value. Display the Russian date
+// when idle even if the host OS renders a US or ISO picker.
+const russianDate = value => value ? value.split('-').reverse().join('.') : ''
+const dateField = d => `<label class="date-field">Дата<span class="date-control">
+  <input name="day" type="date" lang="ru-RU" value="${esc(d)}" required min="1900-01-01" max="9999-12-31">
+  <span aria-hidden="true">${esc(russianDate(d))}</span></span></label>`
+function syncDate(event) {
+  const field = event.target
+  if (field.matches('.date-control input')) field.nextElementSibling.textContent = russianDate(field.value)
+}
+sheet.addEventListener('change', syncDate)
+sheet.addEventListener('input', syncDate)
 const durationField = (n) =>
   field('Минут', 'duration', n, 'type="number" inputmode="numeric" min="15" max="1440" required')
 const priceField = (n) =>
   field(
     'Стоимость, ₽',
     'amount',
-    n ? String(n / 100).replace('.', ',') : '',
+    n ? amountInput(n) : '',
     'required inputmode="decimal" placeholder="0"',
   )
+// Storage stays untouched until a client is explicitly saved.
+const digitsOf = value => (value || '').replace(/\D/g, '')
+function nationalPhone(value) {
+  const text = (value || '').trim()
+  if (!/^(?:\+7|[\d(])[\d()\s-]*$/.test(text)) return ''
+  const digits = digitsOf(text)
+  if (digits.length === 10 && !text.startsWith('+')) return digits
+  return /^[78]\d{10}$/.test(digits) ? digits.slice(1) : ''
+}
+function maskPhone(d) {
+  if (!d) return ''
+  return '+7 (' + d.slice(0,3) + (d.length > 3 ? ') ' + d.slice(3,6) : '') +
+    (d.length > 6 ? '-' + d.slice(6,8) : '') + (d.length > 8 ? '-' + d.slice(8,10) : '')
+}
+const displayPhone = value => maskPhone(nationalPhone(value)) || value
+const phoneKey = value => nationalPhone(value) ? '7' + nationalPhone(value) : digitsOf(value)
+function phoneDraft(value) {
+  const digits = digitsOf(value)
+  if (!digits) return ''
+  const part = nationalPhone(value) || digits.replace(/^[78]/, '')
+  return maskPhone(part) || '+7'
+}
+function bindPhone(input) {
+  input.inputMode = 'tel'
+  input.placeholder = '+7 (___) ___-__-__'
+  input.value = displayPhone(input.value)
+  function write(text, count) {
+    input.value = text
+    const position = count === 0 ? Math.min(4,text.length) : maskPhone('0'.repeat(count)).length
+    input.setSelectionRange(position,position)
+    input.setCustomValidity('')
+    dirty = true
+  }
+  function edit(insert, direction = 0) {
+    const text = input.value
+    const a = input.selectionStart, b = input.selectionEnd
+    if (insert && !digitsOf(insert)) return
+    if (!direction && (!text || (a === 0 && b === text.length))) {
+      const value = phoneDraft(insert)
+      write(value, Math.max(0,digitsOf(value).length - 1))
+      return
+    }
+    // Count subscriber digits, not parentheses, spaces or the country prefix.
+    const prefix = text.startsWith('+7') ? 1 : 0
+    const old = digitsOf(text).slice(prefix)
+    const index = pos => Math.max(0,digitsOf(text.slice(0,pos)).length - prefix)
+    let start = index(a), end = index(b)
+    if (direction && a === b) {
+      if (direction < 0) start = Math.max(0,start-1)
+      else end++
+    }
+    const added = nationalPhone(insert) || digitsOf(insert)
+    const room = 10 - old.length + end - start
+    if (added.length > room) return
+    const result = old.slice(0,start) + added + old.slice(end)
+    write(maskPhone(result), start + added.length)
+  }
+  input.addEventListener('paste', e => {
+    if (!e.clipboardData) return
+    e.preventDefault()
+    const text = e.clipboardData.getData('text/plain')
+    if (digitsOf(text)) edit(text)
+  })
+  input.addEventListener('beforeinput', e => {
+    if (!e.cancelable || e.isComposing) return
+    if (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteContentForward') {
+      e.preventDefault()
+      edit('', e.inputType.endsWith('Backward') ? -1 : 1)
+    } else if (e.inputType === 'insertText' && e.data != null) {
+      e.preventDefault()
+      edit(e.data)
+    }
+  })
+  // Native autofill, dictation and non-cancellable edits.
+  input.addEventListener('input', e => {
+    if (e.isComposing) return
+    const value = phoneDraft(input.value)
+    write(value,Math.max(0,digitsOf(value).length-1))
+  })
+}
+function validPhone(input) {
+  if (!input.value || nationalPhone(input.value)) return true
+  input.setCustomValidity('Введите 10 цифр после +7 или очистите поле')
+  input.reportValidity()
+  return false
+}
+const phoneMatch = (phone, term) => {
+  if (!/^[+()\d\s-]+$/.test(term)) return false
+  const digits = digitsOf(term).replace(/^8(?=\d{10}$)/,'7')
+  return !!digits && (phoneKey(phone).includes(digits) || digitsOf(phone).includes(digits))
+}
 const clientOptions = () =>
-  Object.fromEntries(db.clients.map((c) => [c.id, c.name + (c.phone ? ' · ' + c.phone : '')]))
+  Object.fromEntries(db.clients.map((c) => [c.id, c.name + (c.phone ? ' · ' + displayPhone(c.phone) : '')]))
 const lastVisit = (uid) =>
   db.items
     .filter((x) => x.type === 'visit' && x.client === uid && active(x))
@@ -656,31 +846,129 @@ function windows(len = 60) {
 }
 function payment(item) {
   const left = item.amount - paid(item)
-  simpleForm(
-    'Оплата',
-    `<p>${esc(clientName(item.client))} · ${esc(item.title)}<br>Внесено ${rub(paid(item))} · Осталось ${rub(left)}</p>` +
-      (left
-        ? field('Внести, ₽', 'amount', left / 100, 'inputmode="decimal" required') +
-          select('Способ', 'pay', 'cash', wallets) +
-          dateField(today())
-        : '<p>✓ Оплачено полностью</p>') +
-      payments(item)
-        .map((p) => `<div>${pretty(p.day)} · ${wallets[p.pay]} · ${rub(p.amount)}</div>`)
-        .join(''),
+  const list = payments(item)
+  show(left ? 'К оплате · ' + rub(left) : '✓ Оплачено · ' + rub(item.amount),
+    `<p>${esc(clientName(item.client))} · ${esc(item.title)}</p>` +
+    (left ? `<div class="pair payment-methods">${methods.map(k => button(k + ':' + item.id, wallets[k], 'primary')).join('')}</div>` +
+      button('partial:' + item.id, 'Другая сумма или дата' + icon('right'), 'row') : '') +
+    list.map((p, i) => button('adjust:' + item.id + ':' + i,
+      `<span>${wallets[p.pay]} · ${rub(p.amount)}<small>${pretty(p.day)}</small></span>Изменить`)).join('') +
+    button('edit:' + item.id, 'Редактировать запись', 'secondary') +
+    (list.length ? button('unpay:' + item.id, 'Отменить последний платёж', 'danger') : ''))
+}
+
+function paymentForm(item, index) {
+  const list = payments(item)
+  const current = list[index]
+  const limit = item.amount - paid(item) + (current?.amount || 0)
+  simpleForm(current ? 'Изменить платёж' : 'Внести оплату',
+    field('Сумма, ₽', 'amount', amountInput(current?.amount ?? limit), 'inputmode="decimal" required') +
+    select('Способ', 'pay', current?.pay || 'cash', wallets) + dateField(current?.day || today()),
     (d) => {
-      if (!left) return motion.closeSheet()
       const amount = amountOf(d.amount)
-      if (!amount || amount > left) return alert('Укажите сумму в пределах остатка')
-      applyPayments(item, [...payments(item), { ...d, amount }])
-    },
-    paid(item) ? button('unpay:' + item.id, 'Отменить последний платёж', 'danger') : '',
-  )
+      if (!amount || amount > limit) return alert(hiddenMoney ? 'Проверьте сумму платежа' : 'Введите сумму больше нуля и не больше ' + rub(limit))
+      const next = list.slice()
+      next[current ? index : list.length] = { ...d, amount }
+      applyPayments(item, next)
+    })
 }
 function applyPayments(item, list) {
   const next = { ...item, payments: list, pay: list.at(-1)?.pay || '' }
-  if (commit({ ...db, items: db.items.map((x) => (x === item ? next : x)) }))
-    render(undefined, { id: item.id, payment: true })
+  const label = list.length < payments(item).length ? 'Платёж отменён'
+    : list.length === payments(item).length ? 'Платёж изменён'
+    : paid(next) === item.amount ? 'Визит оплачен' : 'Оплата внесена'
+  if (commit({ ...db, items: db.items.map((x) => (x === item ? next : x)) }, false, label))
+    render(app.querySelector('.scroller,.panel').scrollTop, { id: item.id, payment: true })
 }
+function clientPicker(uid) {
+  const current = find('clients', uid)
+  const picker = db.clients.length ? `
+    <div class="client-search"><input id="lookup" type="search" aria-controls="matches" enterkeyhint="search"
+      aria-label="Поиск клиента" autocomplete="off" placeholder="Имя или телефон">
+      ${button('newClient', '＋ Новый', 'text-action')}</div>
+    <div id="matches" hidden></div>` : ''
+  return `<div class="client-picker">
+    <input type="hidden" name="client" value="${current?.id || ''}">
+    ${picker}
+    <div id="newClient">${field('Имя клиента', 'name', '', 'maxlength="80" autocomplete="off"')}${field('Телефон', 'phone', '', 'type="tel" autocomplete="off"')}</div>
+    <div id="selected-client"></div>
+    <div id="last"></div>
+  </div>`
+}
+
+function bindClientPicker(form, preset) {
+  const el = form.elements
+  const lookup = form.querySelector('#lookup')
+  const matches = form.querySelector('#matches')
+  const newClient = form.querySelector('#newClient')
+  const name = el.namedItem('name')
+  const selected = form.querySelector('#selected-client')
+  const last = form.querySelector('#last')
+  const searchBox = form.querySelector('.client-search')
+  let adding = !lookup
+  function update() {
+    const current = find('clients', el.client.value)
+    if (searchBox) searchBox.hidden = !!current || adding
+    if (matches) {
+      matches.hidden = true
+    }
+    newClient.hidden = !adding
+    el.phone.disabled = !adding
+    name.required = adding
+    selected.innerHTML = current ? button('changeClient',
+      `<span>${esc(current.name)}${current.phone ? '<small>' + esc(displayPhone(current.phone)) + '</small>' : ''}</span><span>Изменить</span>`)
+      : adding && lookup ? button('changeClient', 'Найти в клиентах', 'text-action') : ''
+    const recent = current && !preset && lastVisit(current.id)
+    last.innerHTML = recent ? button('fill', 'Повторить · ' + esc(recent.title), 'row') : ''
+  }
+  update()
+  if (!lookup) return
+  const suggestions = () => {
+    const term = lookup.value.trim().toLocaleLowerCase()
+    const found = db.clients.filter(c => c.name.toLocaleLowerCase().includes(term) || phoneMatch(c.phone, term))
+    matches.innerHTML = found.map(c => button('existing:' + c.id,
+      `<span>${esc(c.name)}${c.phone ? '<small>' + esc(displayPhone(c.phone)) + '</small>' : ''}</span>`)).join('') ||
+      '<small>Совпадений нет</small>'
+    matches.scrollTop = 0
+    matches.hidden = false
+  }
+  lookup.onfocus = suggestions
+  lookup.onclick = () => { if (matches.hidden) suggestions() }
+  lookup.oninput = suggestions
+  function dismissMatches(e) {
+    if (!e.target.closest('.client-picker')) {
+      matches.hidden = true
+    }
+  }
+  form.addEventListener('focusin', dismissMatches)
+  form.addEventListener('pointerdown', dismissMatches)
+  lookup.onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault()
+      lookup.blur()
+    }
+  }
+  form.querySelector('.client-picker').addEventListener('click', e => {
+    const [key, id] = e.target.closest('button')?.dataset.do?.split(':') || []
+    if (!['existing', 'newClient', 'changeClient'].includes(key)) return
+    adding = key === 'newClient'
+    if (adding && lookup.value && !name.value) {
+      const value = lookup.value.trim()
+      if (/^[+()\d\s-]+$/.test(value)) el.phone.value = phoneDraft(value)
+      else name.value = value.slice(0,80)
+    }
+    el.client.value = id || ''
+    lookup.value = ''
+    dirty = true
+    const finishMove = motion.track(form, ':scope > label, :scope > .pair, :scope > details, #slots')
+    update()
+    finishMove()
+    if (adding) name.focus({preventScroll:true})
+    else if (!id) lookup.focus({preventScroll:true})
+    else motion.refresh(selected)
+  })
+}
+
 function itemForm(type, item, options = {}) {
   const visit = type === 'visit',
     block = type === 'block',
@@ -722,11 +1010,7 @@ function itemForm(type, item, options = {}) {
     ) +
     `<datalist id="categories">${[...choices].map((x) => `<option value="${esc(x)}"></option>`).join('')}</datalist>`
   const client = visit
-    ? (db.clients.length
-        ? '<details class="lookup"><summary>Поиск клиента</summary><input type="search" id="lookup" placeholder="Найти по имени или телефону"></details>'
-        : '') +
-      select('Клиент', 'client', uid, { '': '+ Новый клиент', ...clientOptions() }) +
-      `<div id="newClient">${field('Имя клиента', 'name', '', 'maxlength="80"')}${field('Телефон', 'phone', '', 'type="tel"')}</div><div id="last"></div>` +
+    ? clientPicker(uid) +
       (services.length
         ? `<div class="chips">${services.map((x) => button('fill:' + x.id, esc(x.title), '')).join('')}</div>`
         : '')
@@ -759,10 +1043,13 @@ function itemForm(type, item, options = {}) {
           field('Всего записей', 'count', 2, 'type="number" min="2" max="52"'),
         )
       : ''
+  const status = visit ? select('Статус', 'status', item?.status, statusNames) : ''
+  const payment = visit && !item
+    ? '<details class="checkout"><summary>Оплата и статус</summary>' + pay + status + '</details>'
+    : pay + status
   show(
     title,
-    `<form class="booking">${client}${scheduled ? label + schedule : priceField(item?.amount) + label + dateField(d)}${pay}
- ${visit ? select('Статус', 'status', item?.status, statusNames) : ''}
+    `<form class="booking">${client}${scheduled ? label + schedule : priceField(item?.amount) + label + dateField(d)}${payment}
  <details ${item?.note ? 'open' : ''}><summary>Комментарий${extra ? ' и повтор' : ''}</summary>${noteField(item)}${extra}</details>
  <div class="save"><button class="primary">${visit && !item ? 'Создать запись' : 'Сохранить'}</button></div>
  ${!item && type === 'expense' ? '<button class="secondary" value="again">Сохранить и добавить ещё</button>' : ''}</form>
@@ -783,7 +1070,13 @@ function itemForm(type, item, options = {}) {
     f.querySelector('#slots').innerHTML =
       `<small>Свободное время</small><div class="chips">${times.map((k) => button('picktime:' + k, time(k), k === t ? 'chosen' : '')).join('') || 'Нет подходящих окон'}</div>`
     const chip = f.querySelector('#slots .chosen')
-    if (chip) chip.parentElement.scrollLeft = chip.offsetLeft - chip.parentElement.offsetLeft - 30
+    if (chip) chip.parentElement.scrollLeft = chip.offsetLeft
+  }
+  if (scheduled && !item) {
+    el.count.required = true
+    el.step.onchange = () => { el.count.disabled = !Number(el.step.value) }
+    el.step.onchange()
+    el.count.oninvalid = () => { el.count.closest('details').open = true }
   }
   if (scheduled) {
     el.day.onchange = () => refresh(true)
@@ -793,13 +1086,16 @@ function itemForm(type, item, options = {}) {
       if (key === 'picktime') {
         el.start.value = time(+v)
         dirty = true
-        refresh()
+        const chips = f.querySelector('#slots .chips')
+        chips.querySelector('.chosen')?.classList.remove('chosen')
+        e.target.closest('button').classList.add('chosen')
+        f.querySelector('#warning').textContent = ''
       }
       if (key === 'fill') {
         const x = v ? find('services', v) : lastVisit(el.client.value)
         el.title.value = x.title
         el.duration.value = x.duration
-        el.amount.value = x.amount / 100
+        el.amount.value = amountInput(x.amount)
         dirty = true
         refresh(!item && !!conflict(el.day.value, minutes(el.start.value), x.duration))
       }
@@ -807,32 +1103,16 @@ function itemForm(type, item, options = {}) {
     refresh()
   }
   if (visit) {
-    const update = () => {
-      const existing = !!el.client.value
-      f.querySelector('#newClient').hidden = existing
-      el.namedItem('name').required = !existing
-      f.querySelector('#last').innerHTML =
-        existing && !preset && lastVisit(el.client.value)
-          ? button('fill', 'Повторить · ' + esc(lastVisit(el.client.value).title), 'row')
-          : ''
-    }
-    el.client.onchange = update
-    const lookup = f.querySelector('#lookup')
-    if (lookup)
-      lookup.oninput = () => {
-        const term = lookup.value.toLowerCase().trim()
-        const matches = db.clients.filter((c) => (c.name + ' ' + c.phone).toLowerCase().includes(term))
-        el.client.innerHTML =
-          '<option value="">+ Новый клиент</option>' +
-          matches.map((c) => `<option value="${c.id}">${esc(c.name + ' ' + c.phone)}</option>`).join('')
-        if (matches.length === 1) el.client.value = matches[0].id
-        update()
-      }
+    bindClientPicker(f, preset)
     if (!item) {
-      el.pay.onchange = () => (f.querySelector('#advance').hidden = !el.pay.value)
+      el.pay.onchange = () => {
+        const finishMove = motion.track(f, ':scope > label, :scope > details, #slots')
+        f.querySelector('#advance').hidden = !el.pay.value
+        f.querySelector('.checkout summary').textContent = el.pay.value ? 'Оплата · ' + wallets[el.pay.value] : 'Оплата и статус'
+        finishMove()
+      }
       el.pay.onchange()
     }
-    update()
   }
 
   f.onsubmit = (e) => {
@@ -856,12 +1136,17 @@ function itemForm(type, item, options = {}) {
       entry.status = data.status
       entry.client = data.client
       if (!entry.client) {
+        if (f.querySelector('#newClient').hidden) {
+          f.querySelector('#lookup').focus()
+          return alert('Выберите клиента или нажмите «Новый»')
+        }
         if (!data.name.trim()) return alert('Введите имя')
-        const digits = data.phone.replace(/\D/g, '')
+        if (!validPhone(el.phone)) return
+        const digits = phoneKey(data.phone)
         if (
           digits &&
-          clients.some((c) => c.phone.replace(/\D/g, '') === digits) &&
-          !confirm('Такой телефон уже есть. Создать ещё одного клиента?')
+          clients.some((c) => phoneKey(c.phone) === digits) &&
+          !confirm('Этот номер уже указан у другого клиента. Создать ещё одного клиента?')
         )
           return
         entry.client = id()
@@ -881,6 +1166,8 @@ function itemForm(type, item, options = {}) {
       entry.start = minutes(data.start)
       entry.duration = +data.duration
       const count = +data.step ? +data.count : 1
+      if (!Number.isInteger(count) || count < (+data.step ? 2 : 1) || count > 52)
+        return alert('Укажите число записей от 2 до 52')
       let outside = false
       for (let i = 0; i < count; i++) {
         const x = i
@@ -911,19 +1198,35 @@ function moveMonth(key, n) {
 function search() {
   show(
     'Поиск записей',
-    '<input type="search" placeholder="Клиент, услуга или расход"><div id="results"></div>',
+    '<input type="search" aria-label="Поиск записей" enterkeyhint="search" placeholder="Имя, телефон, услуга или расход"><div id="results"></div>',
   )
   const input = sheet.querySelector('input')
+  const clients = new Map(db.clients.map(c => [c.id, c]))
+  let lastResults
   input.oninput = () => {
     const term = input.value.toLowerCase().trim()
-    sheet.querySelector('#results').innerHTML = rows(
-      db.items.filter((x) =>
-        (clientName(x.client) + ' ' + x.title + ' ' + x.note).toLowerCase().includes(term),
-      ),
-    )
+    const results = sheet.querySelector('#results')
+    results.scrollTop = 0
+    const matches = db.items.filter(x => {
+      const client = clients.get(x.client)
+      return [client?.name, x.title, x.note].join(' ').toLowerCase().includes(term) ||
+        phoneMatch(client?.phone, term)
+    })
+    // A matching name wins over an incidental service match.
+    const names = term ? matches.filter(x => clients.get(x.client)?.name.toLowerCase().startsWith(term)) : []
+    const preferred = new Set(names)
+    const html = names.length ? rows(names) + (names.length < matches.length ? rows(matches.filter(x => !preferred.has(x))) : '')
+      : matches.length ? rows(matches) : '<p class="empty">' +
+      (term ? 'Ничего не найдено' : 'Пока нет записей') + '</p>'
+    if (lastResults !== html) {
+      lastResults = html
+      results.innerHTML = html
+      motion.refresh(results)
+    }
   }
   input.oninput()
-  input.focus()
+  input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) input.blur() }
+  input.focus({ preventScroll: true })
 }
 
 const exportKey = storageKey + 'export'
@@ -933,7 +1236,7 @@ function reminder() {
 }
 function more() {
   return `<section class="panel"><h1>Мой день</h1>
- <p>В календаре переключайтесь между списком и сеткой часов кнопкой вверху. В сетке потяните ↕ для переноса.</p>
+
  ${button('services', 'Услуги и цены' + icon('right'))}
  ${button('hours', 'Рабочая неделя' + icon('right'))}
  ${button('block', 'Добавить перерыв' + icon('right'))}
@@ -941,9 +1244,9 @@ function more() {
  ${button('privacy', (hiddenMoney ? 'Показать' : 'Скрыть') + ' суммы' + icon(hiddenMoney ? 'hide' : 'eye'))}
  ${undoData ? button('undo', 'Отменить последнее действие', 'secondary') : ''}
  <h2>Данные</h2>
- <p>${reminder() ? 'Пора сохранить резервную копию. ' : ''}Последний запуск экспорта · ${esc(localStorage.getItem(exportKey) || 'ещё не было')}</p><p>Записи хранятся на этом устройстве. Сохраните копию в «Файлы» перед очисткой данных или сменой телефона.</p>
+ <p>${reminder() ? 'Сохраните копию. ' : ''}${localStorage.getItem(exportKey) ? 'Последний экспорт · ' + esc(russianDate(localStorage.getItem(exportKey))) : ''}</p><p>Записи только на этом устройстве. Перед сменой телефона сохраните копию в «Файлы».</p>
   ${button('export', 'Сохранить резервную копию', 'primary')}${button('import', 'Восстановить из файла', 'secondary')}<input hidden type="file" id="file" accept=".json,application/json">
-  <h2>Установка на iPhone</h2><p>В Safari нажмите «Поделиться» → «На экран Домой» → «Открыть как веб-приложение». Начните вести записи после запуска с иконки.</p>
+  <details><summary>Подсказки и установка</summary><p>В сетке часов тяните ↕ для переноса записи.</p><p>В Safari нажмите «Поделиться» → «На экран Домой» → «Открыть как веб-приложение». Начните вести записи после запуска с иконки.</p></details>
   <p id="offline">Проверяем доступ без интернета…</p></section>`
 }
 
@@ -957,10 +1260,11 @@ function closeForm() {
   }
 }
 sheet.addEventListener('input', (e) => {
-  if (e.target.form) dirty = true
+  if (e.target.form && e.target.id !== 'lookup') dirty = true
 })
 document.addEventListener('click', (e) => {
   const target = e.target.closest('[data-do]')
+  if (target?.closest('[inert]')) return
   if (!target) {
     const grid = e.target.closest('.timeline')
     if (grid) {
@@ -1033,10 +1337,20 @@ document.addEventListener('click', (e) => {
         dayTitle(day),
         summary(cashFlow().filter((x) => x.day === day)) + rows(db.items.filter((x) => x.day === day)),
       )
+    case 'partial':
+    case 'adjust':
+      return paymentForm(item, Number(value))
+    case 'sbp':
+    case 'card':
+    case 'cash': {
+      const amount = item.amount - paid(item)
+      if (amount > 0) applyPayments(item, [...payments(item), { day: today(), amount, pay: action }])
+      return
+    }
     case 'quick':
       return payment(item)
     case 'unpay':
-      if (confirm('Убрать последний платёж?')) applyPayments(item, payments(item).slice(0, -1))
+      if (confirm(hiddenMoney ? 'Отменить последний платёж?' : 'Отменить последний платёж на ' + rub(payments(item).at(-1).amount) + '?')) applyPayments(item, payments(item).slice(0, -1))
       return
     case 'repeat':
       return itemForm('visit', null, { client: uid, preset: lastVisit(uid) })
@@ -1089,6 +1403,14 @@ document.addEventListener('click', (e) => {
     case 'money':
     case 'people':
     case 'more':
+      if (notice.querySelector('.undo')) notice.replaceChildren()
+      if (action === page) {
+        const area = app.querySelector('.panel,.scroller')
+        const line = area.querySelector('.now')
+        const y = line ? area.scrollTop + line.getBoundingClientRect().top - area.getBoundingClientRect().top - area.clientHeight * .35 : 0
+        area.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+        return
+      }
       page = action
       break
     case 'date':
@@ -1096,6 +1418,7 @@ document.addEventListener('click', (e) => {
       motion.closeSheet()
       break
     case 'period':
+      if (period === uid) return
       period = uid
       break
     case 'left':
@@ -1104,6 +1427,7 @@ document.addEventListener('click', (e) => {
       if (page === 'calendar' || period === 'week') day = shift(day, 7 * n)
       else if (period === 'day') day = shift(day, n)
       else day = moveMonth(day, period === 'year' ? 12 * n : n)
+      if (day.length > 10) day = '9999-12-31'
       break
     }
     case 'picker':
@@ -1116,11 +1440,11 @@ document.addEventListener('click', (e) => {
     case 'plus':
       return show(
         'Добавить · ' + pretty(day),
-        button('visit', 'Запись клиента', 'primary') +
-          button('expense', 'Расход', 'secondary') +
-          button('income', 'Доход', 'secondary') +
-          button('block', 'Перерыв', 'secondary') +
-          button('windows', 'Найти свободное время', 'secondary'),
+        button('visit', icon('calendar') + 'Запись клиента', 'primary') +
+          button('expense', icon('expense') + 'Расход', 'secondary') +
+          button('income', icon('plus') + 'Доход', 'secondary') +
+          button('block', icon('clock') + 'Перерыв', 'secondary') +
+          button('windows', icon('search') + 'Свободное время', 'secondary'),
       )
     case 'visit':
     case 'expense':
@@ -1142,20 +1466,47 @@ document.addEventListener('click', (e) => {
   render()
 })
 document.addEventListener('input', (e) => {
-  if (e.target.dataset.points)
-    e.target.previousElementSibling.textContent = JSON.parse(e.target.dataset.points)[+e.target.value]
-  if (e.target.id === 'filter')
-    for (const el of document.querySelectorAll('.person'))
-      el.hidden = !el.textContent.toLowerCase().includes(e.target.value.toLowerCase().trim())
+  if (e.target.dataset.points) {
+    const range = e.target
+    const chart = range.closest('.chart')
+    const label = JSON.parse(range.dataset.points)[+range.value]
+    chart.querySelector('output').textContent = JSON.parse(range.dataset.display)[+range.value]
+    range.setAttribute('aria-valuetext', label)
+    const dot = chart.querySelector('circle')
+    dot.setAttribute('cx', 320 * range.value / range.max)
+    dot.setAttribute('cy', JSON.parse(range.dataset.levels)[+range.value])
+  }
+  if (e.target.id === 'filter') {
+    const finishMove = motion.track(app, '.person')
+    const term = e.target.value.toLowerCase().trim()
+    let found = 0
+    for (const el of app.querySelectorAll('.person')) {
+      el.hidden = !el.textContent.toLowerCase().includes(term) &&
+        !phoneMatch(el.querySelector('small').textContent, term)
+      if (!el.hidden) found++
+    }
+    app.querySelector('#no-client').hidden = !term || found > 0
+    finishMove()
+  }
 })
 function backup() {
+  // Another open window may have saved a newer copy since this one loaded.
+  let backupData
+  try {
+    const latest = localStorage.getItem(storageKey)
+    if (latest === null && snapshot !== null) throw Error()
+    backupData = latest === null ? db : JSON.parse(latest)
+    if (!validBackup(backupData)) throw Error()
+  } catch {
+    return alert('Не удалось прочитать данные. Обновите страницу перед экспортом.')
+  }
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(db)], { type: 'application/json' }))
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(backupData)], { type: 'application/json' }))
   link.download = 'Мой-день-' + today() + '.json'
   link.click()
   localStorage.setItem(exportKey, today())
   render()
-  toast('Проверьте сохранение файла')
+  toast(localStorage.getItem(storageKey) === snapshot ? 'Проверьте сохранение файла' : 'Копия обновлена. Перезагрузите страницу')
   setTimeout(() => URL.revokeObjectURL(link.href), 60000)
 }
 
@@ -1214,10 +1565,11 @@ function validBackup(data) {
       (x.status !== undefined && !Object.hasOwn(statusNames, x.status))
     )
       return false
+    if (x.type !== 'visit' && x.payments?.length) return false
     if (
       x.payments !== undefined &&
       (!Array.isArray(x.payments) ||
-        !x.payments.every((p) => date(p.day) && money(p.amount) && ['cash', 'card'].includes(p.pay)) ||
+        !x.payments.every((p) => date(p.day) && money(p.amount) && methods.includes(p.pay)) ||
         paid(x) > x.amount)
     )
       return false
@@ -1228,8 +1580,8 @@ function validBackup(data) {
       return false
     if (x.type === 'block') return x.pay === '' && x.amount === 0
     if (!money(x.amount)) return false
-    if (x.type === 'visit') return clients.has(x.client) && ['', 'card', 'cash'].includes(x.pay)
-    return ['income', 'expense'].includes(x.type) && ['card', 'cash'].includes(x.pay)
+    if (x.type === 'visit') return clients.has(x.client) && (x.pay === '' || methods.includes(x.pay))
+    return ['income', 'expense'].includes(x.type) && methods.includes(x.pay)
   })
 }
 document.addEventListener('change', async (e) => {
@@ -1246,7 +1598,7 @@ document.addEventListener('change', async (e) => {
       commit(data)
     ) {
       render()
-      toast('Данные восстановлены')
+      toast('Данные восстановлены', true)
     }
   } catch {
     alert('Не удалось прочитать резервную копию')
@@ -1280,19 +1632,18 @@ if ('serviceWorker' in navigator)
 
 let lastDay = today()
 function tick() {
-  if (dragging || sheet.open || page !== 'calendar') return
+  if (dragging || sheet.open) return
   if (lastDay !== today()) {
     if (day === lastDay) day = today()
     lastDay = today()
-    render()
+    if (page === 'calendar' || page === 'money') render()
   }
+  if (page !== 'calendar') return
   const line = app.querySelector('.now time')
   if (line && line.textContent !== time(now())) render(app.querySelector('.scroller').scrollTop)
 }
 setInterval(tick, 30000)
 window.addEventListener('pageshow', tick)
+sheet.addEventListener('close', tick)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick() })
 render()
-if (reminder() && localStorage.getItem(exportKey + 'seen') !== today()) {
-  localStorage.setItem(exportKey + 'seen', today())
-  toast('Сохраните копию данных в разделе «Ещё»')
-}

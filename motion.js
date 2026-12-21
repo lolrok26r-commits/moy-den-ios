@@ -1,7 +1,6 @@
 const motion = (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const ease = 'cubic-bezier(.2,.75,.25,1)'
-  const spring = 'cubic-bezier(.22,1.45,.4,1)'
   let previous
   let closing
   let pressed
@@ -11,130 +10,136 @@ const motion = (() => {
     return el.animate(frames, { duration, easing, delay, fill: 'backwards' })
   }
 
-  function enter(el, x, y, delay = 0) {
-    animate(
-      el,
-      [
-        { opacity: 0, transform: 'translate(' + x + 'px,' + y + 'px)' },
-        { opacity: 1, transform: 'none' },
-      ],
-      310,
-      delay,
-    )
+  function refresh(el, x = 0, y = 3) {
+    animate(el, [{ opacity: .78, translate: x + 'px ' + y + 'px' },
+      { opacity: 1, translate: '0 0' }], 170)
   }
 
-  function cascade(root, selector, delay = 0) {
-    const bounds = root.getBoundingClientRect()
-    let i = 0
-    for (const el of root.querySelectorAll(selector)) {
-      const rect = el.getBoundingClientRect()
-      if (rect.bottom < bounds.top || rect.top > bounds.bottom) continue
-      enter(el, 0, 9, delay + i++ * 36)
-      if (i === 10) break
+  function track(root, selector) {
+    if (reduced.matches || root.closest('dialog')?.getAnimations().length) return () => {}
+    function visible() {
+      const result = new Map()
+      for (const el of root.querySelectorAll(selector)) {
+        if (el.hidden) continue
+        const rect = el.getBoundingClientRect()
+        if (rect.top > innerHeight) break
+        if (rect.bottom > 0) result.set(el.dataset.do || el.querySelector('[data-do]')?.dataset.do || el, { el, top: rect.top })
+      }
+      return result
+    }
+    const before = visible()
+    return () => {
+      for (const [key, { el, top }] of visible()) {
+        const dy = (before.get(key)?.top ?? top + 5) - top
+        if (Math.abs(dy) > 1 && Math.abs(dy) < 170)
+          animate(el, [{translate:'0 ' + dy + 'px'}, {translate:'0 0'}], 190)
+      }
     }
   }
 
-  function count(el, from, to) {
-    if (from === to || !Number.isFinite(from)) return
-    const start = performance.now()
-    function frame(now) {
-      if (!el.isConnected) return
-      const t = reduced.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 380))
-      const value = to + (from - to) * (1 - t) ** 3
-      const step = from % 100 || to % 100 ? 1 : 100
-      el.textContent = rub(t === 1 ? to : Math.round(value / step) * step)
-      if (t < 1) requestAnimationFrame(frame)
-    }
-    requestAnimationFrame(frame)
+  function selectTab(nav) {
+    const target = nav?.querySelector('.active')
+    if (!target) return
+    nav.style.setProperty('--tab-x', target.offsetLeft + 'px')
+    nav.style.setProperty('--tab-width', target.offsetWidth + 'px')
   }
+  window.addEventListener('resize', () => selectTab(document.querySelector('.tabs')))
 
   function render(changed) {
-    const amounts = [...app.querySelectorAll('.summary strong')]
-    const current = { page, day, period, amounts: amounts.map((el) => Number(el.dataset.amount)) }
     const old = previous
-    previous = current
-    if (reduced.matches) return
+    previous = { page, day, timeline }
     const main = app.querySelector('main')
-    if (!old) {
-      app.classList.add('launch')
-      setTimeout(() => app.classList.remove('launch'), 900)
-    } else if (page !== old.page) {
-      const tabs = ['calendar', 'money', 'people', 'more']
-      enter(main, 22 * Math.sign(tabs.indexOf(page) - tabs.indexOf(old.page)), 0)
-      animate(
-        app.querySelector('.tabs .active svg'),
-        [{ transform: 'scale(.76)' }, { transform: 'scale(1)' }],
-        330,
-        0,
-        spring,
-      )
-      cascade(main, '.panel h1,.panel .balance,.panel .row', 45)
-    } else if (old.day !== day || old.period !== period) {
-      const dx = day === old.day ? 0 : day > old.day ? 32 : -32
-      enter(main.querySelector('.scroller,.panel'), dx, 0)
-      if (monday(day) !== monday(old.day)) enter(main.querySelector('.week'), dx, 0)
-      animate(
-        main.querySelector('.selected b,.chosen'),
-        [{ transform: 'scale(.8)' }, { transform: 'scale(1)' }],
-        280,
-        0,
-        spring,
-      )
+    if (!old || page !== old.page) {
+      refresh(main, 0, 6)
+    } else if (old.day !== day || old.timeline !== timeline) {
+      const dx = old.day === day ? 0 : day > old.day ? 12 : -12
+      refresh(main.querySelector('.scroller'), dx, 0)
+      refresh(main.querySelector('.month'))
+      if (monday(day) !== monday(old.day)) refresh(main.querySelector('.week'), dx, 0)
     }
-    if (old && old.page === page) amounts.forEach((el, i) => count(el, old.amounts[i], current.amounts[i]))
     if (changed) {
       const el = app.querySelector('[data-do="edit:' + changed.id + '"]')
       if (!el) return
-      enter(el, 0, 7)
-      if (changed.payment && el.matches('.event')) {
-        const paid = el.matches('.paid')
-        animate(
-          el,
-          [
-            {
-              backgroundColor: paid ? '#ffe3c9' : '#d6f2e2',
-              boxShadow: 'inset 4px 0 ' + (paid ? '#f19756' : '#40af80'),
-            },
-            {
-              backgroundColor: getComputedStyle(el).backgroundColor,
-              boxShadow: getComputedStyle(el).boxShadow,
-            },
-          ],
-          530,
-          90,
-        )
-        animate(
-          el.querySelector('.status'),
-          [
-            { opacity: 0, transform: 'scale(.76) translateY(4px)' },
-            { opacity: 1, transform: 'none' },
-          ],
-          360,
-          235,
-          spring,
-        )
-      }
-    } else if (!old || old.page !== page || old.day !== day) {
-      const scroll = main.querySelector('.scroller')
-      if (scroll) cascade(scroll, '.event,.first-visit', 80)
+      refresh(changed.payment ? el.querySelector('.status') || el : el)
+      if (changed.payment) animate(el.parentElement.querySelector('.quick span'), [
+        { opacity: .5, scale: '.8', translate: '0 2px' }, { opacity: 1, scale: '1', translate:'0 0' }
+      ], 180, 80)
     }
   }
 
-  function openSheet() {
+  // iOS can pan the visual viewport without resizing the layout viewport.
+  const viewport = window.visualViewport
+  let frame
+  function fit() {
+    if (!document.querySelector('#sheet[open]')) return
+    const height = viewport?.height ?? innerHeight
+    sheet.classList.toggle('keyboard', innerHeight - height > 120)
+    const bottom = Math.max(0, innerHeight - height - (viewport?.offsetTop || 0))
+    sheet.style.setProperty('--visible', height + 'px')
+    sheet.style.setProperty('--covered', bottom + 'px')
+    const field = document.activeElement
+    if (!sheet.contains(field) || !field.matches('input,textarea,select') || sheet.classList.contains('searching')) return
+    const rect = field.getBoundingClientRect()
+    const area = sheet.getBoundingClientRect()
+    const top = area.top + sheet.querySelector('.sheethead').offsetHeight + 10
+    const save = sheet.querySelector('.save')
+    const limit = Math.min(area.bottom, save?.getBoundingClientRect().top ?? area.bottom) - 14
+    if (rect.bottom > limit) sheet.scrollTop += Math.ceil(rect.bottom - limit)
+    else if (rect.top < top) sheet.scrollTop -= top - rect.top
+  }
+  function scheduleFit() {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(fit)
+  }
+  viewport?.addEventListener('resize', () => {
+    sizeEffect?.cancel()
+    clearText?.()
+    scheduleFit()
+  })
+  viewport?.addEventListener('scroll', scheduleFit)
+  sheet.addEventListener('focusin', scheduleFit)
+  sheet.addEventListener('animationend', scheduleFit)
+  sheet.addEventListener('scroll', () => clearText?.(), {passive:true})
+
+  let sizeEffect
+  function openSheet(previousHeight) {
+    sizeEffect?.cancel()
     if (closing) {
+      closing.onfinish = null
       closing.cancel()
+      sheet.classList.remove('leaving')
       closing = null
       sheet.inert = false
     }
     if (!sheet.open) sheet.showModal()
-    else enter(sheet.querySelector('form,.grid,p,input'), 12, 0)
+    else {
+      // The caller populates slots and hides optional form rows synchronously.
+      queueMicrotask(() => {
+        const height = sheet.offsetHeight
+        if (sheet.open && !closing && previousHeight && height !== previousHeight && !sheet.classList.contains('searching')) {
+          // Move the fully laid-out form as a single layer on expansion. Resizing
+          // it each frame caused sticky controls to reflow while it was opening.
+          const delta = height - previousHeight
+          sizeEffect = delta > 0
+            ? animate(sheet, [{ translate: '0 ' + delta + 'px' }, { translate: '0 0' }],
+              delta > 160 ? 275 : 190, 0, 'cubic-bezier(.27,.08,.45,1)')
+            : animate(sheet, [{ height: previousHeight + 'px' }, { height: height + 'px' }], 210)
+          if (sizeEffect) sizeEffect.onfinish = scheduleFit
+        }
+      })
+      refresh(sheet.querySelector('.sheethead h2'), 0, 4)
+    }
     sheet.scrollTop = 0
-    if (!reduced.matches) cascade(sheet, '.sheethead h2,form > label,form > .pair, #sheet > button', 25)
+    fit()
   }
 
   function closeSheet() {
     if (!sheet.open || closing) return
     if (reduced.matches) return sheet.close()
+    // Release the modal immediately. Only the non-interactive surface fades.
+    sizeEffect?.cancel()
+    sheet.classList.add('leaving')
+    sheet.close()
     sheet.inert = true
     closing = animate(
       sheet,
@@ -145,7 +150,7 @@ const motion = (() => {
       160,
     )
     closing.onfinish = () => {
-      sheet.close()
+      sheet.classList.remove('leaving')
       sheet.inert = false
       closing = null
     }
@@ -180,29 +185,46 @@ const motion = (() => {
   }
   for (const name of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(name, release)
 
-  // Keep selection, dictation and composition in the native input.
-  const typing = new WeakMap()
+  // Only the inserted suffix moves. The actual input owns focus, caret and IME.
+  let clearText
+  for (const name of ['beforeinput', 'focusout', 'compositionstart', 'pointerdown'])
+    document.addEventListener(name, () => clearText?.(), true)
   document.addEventListener('input', (event) => {
+    clearText?.()
     const field = event.target
-    if (
-      reduced.matches ||
-      event.isComposing ||
-      !field.value ||
-      !field.matches('input:is([type=text],[type=tel],[type=search],:not([type])),textarea')
-    )
-      return
-    typing.get(field)?.cancel()
-    typing.set(
-      field,
-      animate(
-        field,
-        [
-          { color: '#795642', textIndent: '1px' },
-          { color: getComputedStyle(field).color, textIndent: '0px' },
-        ],
-        175,
-      ),
-    )
+    if (reduced.matches || event.isComposing || event.inputType !== 'insertText' ||
+        !event.data || !field.matches('input:is([type=text],[type=tel],[type=search],:not([type]))') ||
+        field.selectionStart !== field.value.length || !field.value.endsWith(event.data) ||
+        field.scrollLeft || field.scrollWidth > field.clientWidth + 1) return
+    const host = field.closest('dialog,.panel')
+    if (!host || matchMedia('(forced-colors: active)').matches) return
+    if (host.getAnimations().length) return
+    const style = getComputedStyle(field)
+    const box = field.getBoundingClientRect()
+    const origin = host.getBoundingClientRect()
+    const mirror = document.createElement('span')
+    mirror.className = 'typing'
+    mirror.setAttribute('aria-hidden', 'true')
+    Object.assign(mirror.style, {
+      left: box.left - origin.left - host.clientLeft + 'px',
+      top: box.top - origin.top + host.scrollTop - host.clientTop + 'px',
+      width: box.width + 'px', height: box.height + 'px',
+      padding: style.padding, border: style.borderWidth + ' solid transparent',
+      textAlign: style.textAlign, font: style.font, color: style.color,
+    })
+    const tail = document.createElement('span')
+    tail.textContent = event.data
+    mirror.append(field.value.slice(0, -event.data.length), tail)
+    host.append(mirror)
+    field.classList.add('typing-source')
+    const effect = animate(tail, [{opacity: .2, translate:'0 3px'}, {opacity:1, translate:'0 0'}], 140)
+    clearText = effect.onfinish = () => {
+      effect.onfinish = null
+      effect.cancel()
+      field.classList.remove('typing-source')
+      mirror.remove()
+      clearText = null
+    }
   })
-  return { render, openSheet, closeSheet }
+  return { render, openSheet, closeSheet, refresh, track, selectTab }
 })()

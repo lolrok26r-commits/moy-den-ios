@@ -1,5 +1,5 @@
 const prefix = 'atelier-' + self.registration.scope
-const cacheName = prefix + 'crystal-1'
+const cacheName = prefix + 'crystal-6'
 const assets = [
   './',
   './index.html',
