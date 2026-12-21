@@ -49,21 +49,36 @@ const motion = (() => {
     const old = previous
     previous = { page, day, timeline }
     const main = app.querySelector('main')
-    if (!old || page !== old.page) {
+    if (!old) return
+    if (page !== old.page) {
       refresh(main, 0, 6)
     } else if (old.day !== day || old.timeline !== timeline) {
       const dx = old.day === day ? 0 : day > old.day ? 12 : -12
       refresh(main.querySelector('.scroller'), dx, 0)
       refresh(main.querySelector('.month'))
-      if (monday(day) !== monday(old.day)) refresh(main.querySelector('.week'), dx, 0)
+      if (monday(day) !== monday(old.day)) refresh(main.querySelector('.week'), dx * 2, 0)
+      else if (dx) {
+        // Keep every numeral anchored and legible, even on a six-day jump.
+        animate(main.querySelector('.week .selected b'), [
+          { backgroundColor: '#86401f', scale: '.89', translate: -Math.sign(dx) * 3 + 'px' },
+          { backgroundColor: '#a74115', scale: '1', translate: '0px' }
+        ], 210)
+      }
     }
     if (changed) {
       const el = app.querySelector('[data-do="edit:' + changed.id + '"]')
       if (!el) return
       refresh(changed.payment ? el.querySelector('.status') || el : el)
-      if (changed.payment) animate(el.parentElement.querySelector('.quick span'), [
-        { opacity: .5, scale: '.8', translate: '0 2px' }, { opacity: 1, scale: '1', translate:'0 0' }
-      ], 180, 80)
+      if (changed.payment) {
+        const quick = el.parentElement.querySelector('.quick')
+        const check = quick?.querySelector('path')
+        if (check) {
+          animate(quick, [{ backgroundColor: '#aa45110c', color: '#a74115' },
+            { backgroundColor: '#26824910', color: '#226431' }], 240)
+          animate(check, [{ strokeDasharray: '24', strokeDashoffset: '24' },
+            { strokeDasharray: '24', strokeDashoffset: '0' }], 215, 95)
+        }
+      }
     }
   }
 
@@ -71,10 +86,11 @@ const motion = (() => {
   const viewport = window.visualViewport
   let frame
   function fit() {
-    if (!document.querySelector('#sheet[open]')) return
     const height = viewport?.height ?? innerHeight
-    sheet.classList.toggle('keyboard', innerHeight - height > 120)
     const bottom = Math.max(0, innerHeight - height - (viewport?.offsetTop || 0))
+    document.querySelector('#filter')?.style.setProperty('--covered', bottom + 'px')
+    if (!sheet.open) return
+    sheet.classList.toggle('keyboard', innerHeight - height > 120)
     sheet.style.setProperty('--visible', height + 'px')
     sheet.style.setProperty('--covered', bottom + 'px')
     const field = document.activeElement
@@ -93,13 +109,11 @@ const motion = (() => {
   }
   viewport?.addEventListener('resize', () => {
     sizeEffect?.cancel()
-    clearText?.()
     scheduleFit()
   })
   viewport?.addEventListener('scroll', scheduleFit)
   sheet.addEventListener('focusin', scheduleFit)
   sheet.addEventListener('animationend', scheduleFit)
-  sheet.addEventListener('scroll', () => clearText?.(), {passive:true})
 
   let sizeEffect
   function openSheet(previousHeight) {
@@ -128,6 +142,7 @@ const motion = (() => {
         }
       })
       refresh(sheet.querySelector('.sheethead h2'), 0, 4)
+      refresh(sheet.querySelector('.sheethead + *'), 0, 5)
     }
     sheet.scrollTop = 0
     fit()
@@ -181,50 +196,48 @@ const motion = (() => {
     if (el)
       setTimeout(() => {
         if (pressed !== el) el.classList.remove('pressed')
-      }, 90)
+      }, 55)
   }
   for (const name of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(name, release)
 
-  // Only the inserted suffix moves. The actual input owns focus, caret and IME.
-  let clearText
-  for (const name of ['beforeinput', 'focusout', 'compositionstart', 'pointerdown'])
-    document.addEventListener(name, () => clearText?.(), true)
-  document.addEventListener('input', (event) => {
-    clearText?.()
-    const field = event.target
-    if (reduced.matches || event.isComposing || event.inputType !== 'insertText' ||
-        !event.data || !field.matches('input:is([type=text],[type=tel],[type=search],:not([type]))') ||
-        field.selectionStart !== field.value.length || !field.value.endsWith(event.data) ||
-        field.scrollLeft || field.scrollWidth > field.clientWidth + 1) return
-    const host = field.closest('dialog,.panel')
-    if (!host || matchMedia('(forced-colors: active)').matches) return
-    if (host.getAnimations().length) return
-    const style = getComputedStyle(field)
-    const box = field.getBoundingClientRect()
-    const origin = host.getBoundingClientRect()
-    const mirror = document.createElement('span')
-    mirror.className = 'typing'
-    mirror.setAttribute('aria-hidden', 'true')
-    Object.assign(mirror.style, {
-      left: box.left - origin.left - host.clientLeft + 'px',
-      top: box.top - origin.top + host.scrollTop - host.clientTop + 'px',
-      width: box.width + 'px', height: box.height + 'px',
-      padding: style.padding, border: style.borderWidth + ' solid transparent',
-      textAlign: style.textAlign, font: style.font, color: style.color,
-    })
-    const tail = document.createElement('span')
-    tail.textContent = event.data
-    mirror.append(field.value.slice(0, -event.data.length), tail)
-    host.append(mirror)
-    field.classList.add('typing-source')
-    const effect = animate(tail, [{opacity: .2, translate:'0 3px'}, {opacity:1, translate:'0 0'}], 140)
-    clearText = effect.onfinish = () => {
-      effect.onfinish = null
-      effect.cancel()
-      field.classList.remove('typing-source')
-      mirror.remove()
-      clearText = null
+  // Match vertices at both sets of x coordinates, including interrupted transitions.
+  function plot(root, prior) {
+    const line = root.querySelector('polyline')
+    if (!line || !prior || reduced.matches) return refresh(root)
+    const area = root.querySelector('polygon')
+    const dot = root.querySelector('circle')
+    const axis = root.querySelector('path')
+    const final = line.getAttribute('points')
+    const polygon = area.getAttribute('points')
+    const read = text => text.split(' ').map(pair => pair.split(',').map(Number))
+    const a = read(prior), b = read(final)
+    const xs = [...new Set([...a, ...b].map(p => p[0]))].sort((x,y) => x-y)
+    function sample(points) {
+      let i = 1
+      return xs.map(x => {
+        while (points[i][0] < x) i++
+        const [left, y] = points[i-1], [right, end] = points[i]
+        return y + (end-y) * (x-left) / (right-left)
+      })
     }
-  })
-  return { render, openSheet, closeSheet, refresh, track, selectTab }
+    const start = sample(a), end = sample(b)
+    const time = performance.now()
+    let finished = false
+    function frame(now) {
+      if (finished || !line.isConnected) return
+      const t = reduced.matches ? 1 : 1 - Math.pow(Math.max(0, 1-(now-time)/245), 3)
+      const ys = start.map((y,i) => y + (end[i]-y)*t)
+      const points = xs.map((x,i) => x + ',' + ys[i]).join(' ')
+      line.setAttribute('points', t === 1 ? final : points)
+      area.setAttribute('points', t === 1 ? polygon : '0,' + ys[0] + ' ' + points + ' 320,' + ys[0])
+      axis.setAttribute('d', 'M0 ' + ys[0] + ' H320')
+      dot.setAttribute('cy', ys.at(-1))
+      if (t < 1) requestAnimationFrame(frame)
+      else finished = true
+    }
+    root.querySelector('input').addEventListener('input', () => frame(time + 245), { once: true })
+    frame(time)
+  }
+
+  return { fit, plot, render, openSheet, closeSheet, refresh, track, selectTab }
 })()

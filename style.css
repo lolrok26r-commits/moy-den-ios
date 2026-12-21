@@ -215,6 +215,7 @@ header .month {
   border-radius: 16px;
 }
 .schedule time {
+  min-width: 5.4ch;
   width: 66px;
   flex-shrink: 0;
   font-size: 18px;
@@ -920,17 +921,19 @@ input::placeholder { color: #696670; opacity: 1; }
 }
 .searching > :not(#results) { flex: none; }
 #results { overflow: auto; overscroll-behavior: contain; flex: 1; margin-top: 8px; }
-#filter { position: sticky; top: 10px; z-index: 1; background-color: #faf9fc; }
-.typing {
-  position: absolute;
-  z-index: 1;
-  pointer-events: none;
-  white-space: pre;
-  overflow: hidden;
-  align-content: center;
+#app .panel:has(+ #filter) {
+  padding-bottom: 12px;
+  mask-image: linear-gradient(transparent, black 9px, black calc(100% - 8px), transparent);
 }
-.typing span { display: inline-block; }
-input.typing-source { -webkit-text-fill-color: transparent; caret-color: var(--ink); }
+#filter {
+  flex: none;
+  width: auto;
+  margin: 6px var(--gutter) max(var(--nav-height), calc(var(--covered, 0px) + 10px));
+  border-radius: 24px;
+  background: #fffaf7;
+  padding-inline: 16px;
+  font-size: max(16px, 1rem);
+}
 input[type=search] { appearance: none; }
 
 #sheet :is(input, select, textarea) { font-size: 16px; font-weight: 400; }
@@ -947,8 +950,8 @@ input[type=search] { appearance: none; }
   padding-bottom: 12px;
   margin-bottom: -12px;
 }
-#sheet.keyboard.searching { padding-bottom: 0; }
-.quick span { display: inline-block; }
+#sheet.keyboard.searching { padding-bottom: 10px; }
+.quick svg { vertical-align: middle; stroke-width: 2.4; }
 .empty-day { padding: 16px 0 12px; text-align: center; }
 .empty-day b { display: block; font-size: 18px; margin-bottom: 14px; }
 .empty-day button.secondary { background: var(--accent); color: white; }
@@ -957,7 +960,7 @@ input[type=search] { appearance: none; }
 .schedule .gap time { font-size: 16px; color: var(--muted); }
 #sheet .booking input[type=number]::-webkit-inner-spin-button { appearance: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .tabs::before { transition: transform 220ms var(--settle), width 220ms var(--settle); }
+  .tabs::before { transition: transform 290ms var(--settle), width 250ms var(--settle); }
   .empty-day { animation: appear-up 175ms var(--settle); }
   body:has(#sheet.leaving) #notice:not(:empty) { animation-delay: 120ms; animation-fill-mode: backwards; }
 }
@@ -1082,7 +1085,7 @@ header .month { text-align: left; }
 .stats button { padding-inline: 3px; }
 
 #sheet .payment-methods {
-  grid-template-columns: minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);
+  grid-template-columns: repeat(2, minmax(0,1fr));
   gap: 8px;
 }
 #sheet .payment-methods button.primary {

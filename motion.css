@@ -66,3 +66,46 @@
 @media (prefers-reduced-motion: reduce) {
   button.pressed:enabled { opacity: .8; }
 }
+
+/* Keep the query under the thumb while only results scroll. */
+.searching > input[type=search] {
+  order: 1;
+  margin-top: 10px;
+  border-radius: 23px;
+  background-color: #fffaf7;
+  padding-inline: 16px;
+}
+#results { min-height: 0; scroll-padding-block: 6px; }
+.tabs button:not(.plus) { min-width: 0; font-size: min(.75rem, 3.42vw); }
+.segment { padding-inline: 0; }
+.segment button { min-width: 0; font-size: min(1rem, 4.3vw); }
+#sheet .history-total { margin-top: 16px; }
+.panel h1, .title, #sheet-title { letter-spacing: -.025em; font-weight: 700; }
+.month, .balance .pair b { font-weight: 600; }
+.balance .pair > span { font-size: .88rem; color: var(--muted); }
+.balance .pair b { color: var(--ink); }
+.tabs .active svg { stroke-width: 2.15; translate: 0 -1px; }
+.tabs .active:not([data-do=more]) svg { fill: #a7411514; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tabs svg, .icon svg, .row > svg {
+    transition: translate 210ms var(--settle), rotate 210ms var(--settle),
+      scale 230ms var(--settle), stroke-width 190ms, fill 200ms;
+  }
+  .tabs svg { fill: transparent; }
+  .tabs button.pressed svg, .icon.pressed svg { scale: .88; }
+  .row.pressed > svg, [data-do=right].pressed svg { translate: 3px 0; }
+  [data-do=left].pressed svg { translate: -3px 0; }
+  [data-do=close].pressed svg { rotate: 12deg; }
+  body:has(#sheet.add-menu[open]) .tabs .plus svg { rotate: 45deg; }
+  .tabs button.active svg { animation: icon-settle 290ms var(--settle); }
+  .tabs button { transition-property: scale, opacity, color, background-color, box-shadow; }
+  .segment::before { transition-duration: 250ms; }
+  .row.pressed { background-color: #a741150b; }
+  #sheet:not(.searching) .sheethead + .history-total { animation: appear-up 180ms var(--settle); }
+}
+@keyframes icon-settle {
+  from { transform: scale(.91); }
+  60% { transform: scale(1.055); }
+  to { transform: scale(1); }
+}

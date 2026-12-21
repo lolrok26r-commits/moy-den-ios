@@ -25,7 +25,8 @@ const escapeHTML = (value) =>
     .replaceAll('"', '&quot;')
 const time = (minutes) => pad(Math.floor(minutes / 60)) + ':' + pad(minutes % 60)
 const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
-const wallets = { cash: 'Наличные', card: 'Карта', sbp: 'СБП' }
+const available = { cash: 'Наличные', card: 'Карта' }
+const wallets = { ...available, sbp: 'СБП' }
 const methods = Object.keys(wallets)
 const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const periods = { day: 'День', week: 'Неделя', month: 'Месяц', year: 'Год' }
@@ -43,6 +44,7 @@ const paths = {
   down: 'M6 9L12 15L18 9',
   close: 'M6 6L18 18M18 6L6 18',
   expense: 'M4 12H20',
+  check: 'M4 12L9 17L20 6',
   search: 'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21',
 }
 const icon = (name) =>
@@ -204,6 +206,11 @@ const select = (label, name, value, options) =>
   `<label>${label}<select name="${name}">${Object.entries(options)
     .map(([k, v]) => `<option value="${k}" ${k === value ? 'selected' : ''}>${escapeHTML(v)}</option>`)
     .join('')}</select></label>`
+// Preserve the stored method unless a replacement is explicitly chosen.
+function paymentSelect(label, pay) {
+  if (pay !== 'sbp') return select(label, 'pay', pay, available)
+  return select(label, 'pay', '', { '': 'Сохранить СБП', ...available })
+}
 const pair = (left, right) => `<div class="pair">${left}${right}</div>`
 const submit = '<button class="primary">Сохранить</button>'
 
@@ -319,7 +326,7 @@ function calendar() {
  <span class="status">${[state, x.status && x.status !== 'planned' ? statusNames[x.status] : ''].filter(Boolean).join(' · ')}</span></span>`,
    'event ' + (complete ? 'paid' : ''),
  )}
- ${block ? '' : button('quick:' + x.id, complete ? '<span aria-hidden="true">✓</span>' : '₽', 'quick')}
+ ${block ? '' : button('quick:' + x.id, complete ? icon('check') : '₽', 'quick')}
  </div>`,
     }
   })
@@ -352,8 +359,8 @@ function calendar() {
 }
 function render(position, changed) {
   const tabs = { calendar: 'День', money: 'Финансы', plus: 'Добавить', people: 'Клиенты', more: 'Ещё' }
-  const finishMove = changed?.payment && page === 'calendar' ? motion.track(app, '.schedule > *') : null
-  const oldX = app.querySelector('.week .selected b')?.getBoundingClientRect().left
+  const finishMove = page === 'people' && app.querySelector('#filter') ? motion.track(app, '.person')
+    : changed?.payment && page === 'calendar' ? motion.track(app, '.schedule > *') : null
   if (page === 'money' && app.querySelector('.segment')) {
     updateFinance()
     return
@@ -375,6 +382,11 @@ function render(position, changed) {
     else tab.removeAttribute('aria-current')
   }
   motion.selectTab(nav)
+  const filter = main.querySelector('#filter')
+  if (filter) {
+    motion.fit()
+    filter.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) filter.blur() }
+  }
   const moreTab = nav.querySelector('[data-do=more]')
   moreTab.classList.toggle('due', !!reminder())
   moreTab.setAttribute('aria-label', reminder() ? 'Ещё, пора сохранить копию' : 'Ещё')
@@ -404,18 +416,6 @@ function render(position, changed) {
   }
   finishMove?.()
   motion.render(changed)
-  const lens = app.querySelector('.week .selected b')
-  if (lens && oldX && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const dx = oldX - lens.getBoundingClientRect().left
-    if (Math.abs(dx) > 10)
-      lens.animate(
-        [
-          { translate: dx + 'px', scale: '1.15 .9' },
-          { translate: '0px', scale: '1' },
-        ],
-        { duration: 285, easing: 'cubic-bezier(.22,.85,.35,1.08)' },
-      )
-  }
   if (page === 'more' && navigator.serviceWorker)
     navigator.serviceWorker.ready.then(() => {
       const info = document.querySelector('#offline')
@@ -477,8 +477,11 @@ function updateFinance() {
     if (old.isEqualNode(fresh)) continue
     if (selector.startsWith('.head')) old.replaceWith(fresh)
     else {
+      const prior = old.querySelector('polyline')?.getAttribute('points')
       old.replaceChildren(...fresh.childNodes)
-      motion.refresh(old)
+      if (selector === '.plot') motion.plot(old, prior)
+      else if (selector === '.balance .pair') old.querySelectorAll('b').forEach(el => motion.refresh(el))
+      else motion.refresh(old)
     }
   }
 }
@@ -517,7 +520,7 @@ function finance() {
  <div class="pair">${button('expense', '− Расход', 'secondary')}${button('income', '＋ Доход', 'secondary')}</div>
  <details><summary>Аналитика${outstanding ? " · ожидается " + rub(outstanding) : ""}</summary>
  <p>Прибыль за прошлый период · ${rub(before)}</p>
- <p>По способам оплаты, за вычетом расходов<br>${methods.map(k => wallets[k] + ' · ' + rub(t[k])).join('<br>')}</p>
+ <p>По способам оплаты, за вычетом расходов<br>${methods.filter(k => k !== 'sbp' || items.some(x => x.pay === k)).map(k => wallets[k] + ' · ' + rub(t[k])).join('<br>')}</p>
  <p>Визитов · ${visits.length}<br>Средняя стоимость · ${rub(visits.length ? Math.round(sum(visits, (x) => x.amount) / visits.length) : 0)}</p>
  <h3>Оплаты по услугам</h3>${
    [...groups]
@@ -574,7 +577,7 @@ function chart(a, b, items) {
 function clients() {
   const list = db.wait || []
   return `<section class="panel"><div class="head"><h1>Клиенты</h1>${iconBtn('plus', 'Новый клиент', 'client')}</div>
- <input id="filter" aria-label="Поиск клиентов" placeholder="Имя или телефон" type="search"><p id="no-client" hidden>Клиент не найден</p>
+ <p id="no-client" hidden>Клиент не найден</p>
  ${button('waitlist', 'Лист ожидания · ' + list.length + icon('right'))}
  ${
    [...db.clients]
@@ -588,7 +591,8 @@ function clients() {
      )
      .join('') || '<p>Добавьте первого клиента или создайте запись в календаре.</p>'
  }
- ${!db.clients.length ? button('client', '＋ Новый клиент', 'secondary') : ''}</section>`
+ ${!db.clients.length ? button('client', '＋ Новый клиент', 'secondary') : ''}</section>
+ <input id="filter" aria-label="Поиск клиентов" placeholder="Имя или телефон" enterkeyhint="done" type="search">`
 }
 function profile(uid) {
   const c = find('clients', uid),
@@ -849,7 +853,7 @@ function payment(item) {
   const list = payments(item)
   show(left ? 'К оплате · ' + rub(left) : '✓ Оплачено · ' + rub(item.amount),
     `<p>${esc(clientName(item.client))} · ${esc(item.title)}</p>` +
-    (left ? `<div class="pair payment-methods">${methods.map(k => button(k + ':' + item.id, wallets[k], 'primary')).join('')}</div>` +
+    (left ? `<div class="pair payment-methods">${Object.keys(available).map(k => button(k + ':' + item.id, wallets[k], 'primary')).join('')}</div>` +
       button('partial:' + item.id, 'Другая сумма или дата' + icon('right'), 'row') : '') +
     list.map((p, i) => button('adjust:' + item.id + ':' + i,
       `<span>${wallets[p.pay]} · ${rub(p.amount)}<small>${pretty(p.day)}</small></span>Изменить`)).join('') +
@@ -863,12 +867,12 @@ function paymentForm(item, index) {
   const limit = item.amount - paid(item) + (current?.amount || 0)
   simpleForm(current ? 'Изменить платёж' : 'Внести оплату',
     field('Сумма, ₽', 'amount', amountInput(current?.amount ?? limit), 'inputmode="decimal" required') +
-    select('Способ', 'pay', current?.pay || 'cash', wallets) + dateField(current?.day || today()),
+    paymentSelect('Способ', current?.pay) + dateField(current?.day || today()),
     (d) => {
       const amount = amountOf(d.amount)
       if (!amount || amount > limit) return alert(hiddenMoney ? 'Проверьте сумму платежа' : 'Введите сумму больше нуля и не больше ' + rub(limit))
       const next = list.slice()
-      next[current ? index : list.length] = { ...d, amount }
+      next[current ? index : list.length] = { ...d, pay: d.pay || current?.pay, amount }
       applyPayments(item, next)
     })
 }
@@ -1025,11 +1029,11 @@ function itemForm(type, item, options = {}) {
   const pay = visit
     ? item
       ? button('quick:' + item.id, `Оплата · ${rub(paid(item))} из ${rub(item.amount)}`, 'secondary')
-      : select('Оплата', 'pay', '', { '': 'Не оплачено', ...wallets }) +
+      : select('Оплата', 'pay', '', { '': 'Не оплачено', ...available }) +
         `<div id="advance">${field('Внести сейчас, ₽', 'advance', '', 'inputmode="decimal" placeholder="Вся сумма"')}</div>`
     : block
       ? ''
-      : select('Способ оплаты', 'pay', item?.pay, wallets)
+      : paymentSelect('Способ оплаты', item?.pay)
   const extra =
     scheduled && !item
       ? pair(
@@ -1127,7 +1131,7 @@ function itemForm(type, item, options = {}) {
       day: data.day,
       title: data.title.trim(),
       amount,
-      pay: data.pay || '',
+      pay: data.pay || item?.pay || '',
       note: data.note,
     }
     const clients = [...db.clients],
@@ -1206,7 +1210,6 @@ function search() {
   input.oninput = () => {
     const term = input.value.toLowerCase().trim()
     const results = sheet.querySelector('#results')
-    results.scrollTop = 0
     const matches = db.items.filter(x => {
       const client = clients.get(x.client)
       return [client?.name, x.title, x.note].join(' ').toLowerCase().includes(term) ||
@@ -1219,9 +1222,10 @@ function search() {
       : matches.length ? rows(matches) : '<p class="empty">' +
       (term ? 'Ничего не найдено' : 'Пока нет записей') + '</p>'
     if (lastResults !== html) {
+      results.scrollTop = 0
       lastResults = html
       results.innerHTML = html
-      motion.refresh(results)
+      motion.refresh(results.firstElementChild)
     }
   }
   input.oninput()
@@ -1340,7 +1344,6 @@ document.addEventListener('click', (e) => {
     case 'partial':
     case 'adjust':
       return paymentForm(item, Number(value))
-    case 'sbp':
     case 'card':
     case 'cash': {
       const amount = item.amount - paid(item)
@@ -1477,6 +1480,7 @@ document.addEventListener('input', (e) => {
     dot.setAttribute('cy', JSON.parse(range.dataset.levels)[+range.value])
   }
   if (e.target.id === 'filter') {
+    app.querySelector('.panel').scrollTop = 0
     const finishMove = motion.track(app, '.person')
     const term = e.target.value.toLowerCase().trim()
     let found = 0
@@ -1605,10 +1609,11 @@ document.addEventListener('change', async (e) => {
   }
 })
 let swipe
+app.addEventListener('touchcancel', () => { swipe = null })
 app.addEventListener(
   'touchstart',
   (event) => {
-    swipe = event.touches.length === 1 && event.target.closest('.scroller,.week') ? event.touches[0] : null
+    swipe = event.touches.length === 1 && event.target.closest('.scroller,.week') ? { start: event.touches[0], step: event.target.closest('.week') ? 7 : 1 } : null
   },
   { passive: true },
 )
@@ -1617,11 +1622,12 @@ app.addEventListener(
   (event) => {
     if (!swipe || dragging) return
     const touch = event.changedTouches[0]
-    const dx = touch.clientX - swipe.clientX
-    const dy = touch.clientY - swipe.clientY
+    const dx = touch.clientX - swipe.start.clientX
+    const dy = touch.clientY - swipe.start.clientY
+    const step = swipe.step
     swipe = null
     if (Math.abs(dx) > 65 && Math.abs(dx) > 2 * Math.abs(dy)) {
-      day = shift(day, dx < 0 ? 1 : -1)
+      day = shift(day, dx < 0 ? step : -step)
       render()
     }
   },
