@@ -259,3 +259,30 @@ button:disabled { opacity: .52; cursor: default; }
 }
 #newClient { display: grid; gap: 12px; }
 #sheet > button + button, #sheet > form + button, #filter + button { margin-top: 10px; }
+/* One fixed advance per phone slot keeps punctuation and the caret aligned. */
+.phone-control { position: relative; display: block; min-width: 0; }
+#sheet .phone-control input[name=phone], #sheet .phone-control > span {
+  width: 100%;
+  text-align: left;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.25;
+  padding-inline: 5px;
+}
+#sheet .phone-control input::placeholder { color: transparent; }
+#sheet .phone-control input:placeholder-shown { text-indent: 4ch; }
+#sheet .phone-control > span {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+  color: #696670;
+  border: 1px solid transparent;
+}
+#sheet .booking .phone-control > span { border: 0; }
+#sheet .booking label:has(.phone-control) { flex-wrap: wrap; }
+#sheet .booking .phone-control { width: min(100%, max(64%, 18ch + 14px)); font: 1rem ui-monospace, Menlo, Consolas, monospace; }

@@ -47,21 +47,23 @@ const motion = (() => {
 
   function render(changed) {
     const old = previous
-    previous = { page, day, timeline }
+    const empty = app.querySelector('.empty-day')
+    previous = { page, day, timeline, empty }
     const main = app.querySelector('main')
     if (!old) return
     if (page !== old.page) {
       refresh(main, 0, 6)
     } else if (old.day !== day || old.timeline !== timeline) {
       const dx = old.day === day ? 0 : day > old.day ? 12 : -12
-      refresh(main.querySelector('.scroller'), dx, 0)
-      refresh(main.querySelector('.month'))
+      if (!empty || old.empty !== empty) refresh(main.querySelector('.scroller'), dx, 0)
+      else if (old.timeline !== timeline) refresh(main.querySelector('.timeline, .gap'))
+      if (dx) refresh(main.querySelector('.month'))
       if (monday(day) !== monday(old.day)) refresh(main.querySelector('.week'), dx * 2, 0)
       else if (dx) {
         // Keep every numeral anchored and legible, even on a six-day jump.
         animate(main.querySelector('.week .selected b'), [
-          { backgroundColor: '#86401f', scale: '.89', translate: -Math.sign(dx) * 3 + 'px' },
-          { backgroundColor: '#a74115', scale: '1', translate: '0px' }
+          { backgroundColor: '#86401f', translate: -Math.sign(dx) * 3 + 'px' },
+          { backgroundColor: '#a74115', translate: '0px' }
         ], 210)
       }
     }
@@ -100,8 +102,8 @@ const motion = (() => {
     const top = area.top + sheet.querySelector('.sheethead').offsetHeight + 10
     const save = sheet.querySelector('.save')
     const limit = Math.min(area.bottom, save?.getBoundingClientRect().top ?? area.bottom) - 14
-    if (rect.bottom > limit) sheet.scrollTop += Math.ceil(rect.bottom - limit)
-    else if (rect.top < top) sheet.scrollTop -= top - rect.top
+    const delta = rect.bottom > limit ? Math.ceil(rect.bottom - limit) : Math.min(0, rect.top - top)
+    if (delta) sheet.scrollBy({top: delta, behavior: reduced.matches ? 'instant' : 'smooth'})
   }
   function scheduleFit() {
     cancelAnimationFrame(frame)
@@ -134,35 +136,62 @@ const motion = (() => {
           // Move the fully laid-out form as a single layer on expansion. Resizing
           // it each frame caused sticky controls to reflow while it was opening.
           const delta = height - previousHeight
-          sizeEffect = delta > 0
-            ? animate(sheet, [{ translate: '0 ' + delta + 'px' }, { translate: '0 0' }],
-              delta > 160 ? 275 : 190, 0, 'cubic-bezier(.27,.08,.45,1)')
-            : animate(sheet, [{ height: previousHeight + 'px' }, { height: height + 'px' }], 210)
+          sizeEffect = animate(sheet, [{ translate: '0 ' + delta + 'px' }, { translate: '0 0' }], 220)
           if (sizeEffect) sizeEffect.onfinish = scheduleFit
         }
       })
-      refresh(sheet.querySelector('.sheethead h2'), 0, 4)
-      refresh(sheet.querySelector('.sheethead + *'), 0, 5)
     }
     sheet.scrollTop = 0
     fit()
   }
+
+  let pull, rebound
+  function resetPull() {
+    pull = null
+    sheet.style.removeProperty('translate')
+    sheet.style.removeProperty('--shade')
+  }
+  sheet.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0 || !e.target.closest('.sheethead,.grip') || e.target.closest('button')) return
+    rebound?.cancel()
+    pull = { id: e.pointerId, y: e.clientY, distance: 0, start: e.timeStamp }
+    sheet.setPointerCapture(e.pointerId)
+  })
+  sheet.addEventListener('pointermove', e => {
+    if (!pull || pull.id !== e.pointerId) return
+    pull.distance = Math.max(0, e.clientY - pull.y)
+    sheet.style.translate = '0 ' + pull.distance + 'px'
+    sheet.style.setProperty('--shade', Math.max(0, 1 - pull.distance / sheet.offsetHeight))
+  })
+  function releasePull(e) {
+    if (!pull || pull.id !== e.pointerId) return
+    const { distance, start } = pull
+    if (e.type === 'pointerup' && (distance > Math.min(115, sheet.offsetHeight * .3) ||
+        (distance > 35 && distance > (e.timeStamp - start) * .55))) closeForm()
+    resetPull()
+    if (sheet.open && distance)
+      rebound = animate(sheet, [{translate: '0 ' + distance + 'px'}, {translate: '0 0'}], 155)
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) sheet.addEventListener(type, releasePull)
 
   function closeSheet() {
     if (!sheet.open || closing) return
     if (reduced.matches) return sheet.close()
     // Release the modal immediately. Only the non-interactive surface fades.
     sizeEffect?.cancel()
+    const distance = sheet.getBoundingClientRect().top - sheet.offsetTop
+    document.body.style.setProperty('--exit-shade', sheet.style.getPropertyValue('--shade') || '1')
+    resetPull()
     sheet.classList.add('leaving')
     sheet.close()
     sheet.inert = true
     closing = animate(
       sheet,
       [
-        { transform: 'translateY(0)', opacity: 1 },
-        { transform: 'translateY(38px)', opacity: 0 },
+        { transform: 'translateY(' + distance + 'px)', opacity: 1 },
+        { transform: 'translateY(' + (distance + 68) + 'px)', opacity: 0 },
       ],
-      160,
+      175,
     )
     closing.onfinish = () => {
       sheet.classList.remove('leaving')

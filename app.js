@@ -43,6 +43,7 @@ const paths = {
   right: 'M9 5L16 12L9 19',
   down: 'M6 9L12 15L18 9',
   close: 'M6 6L18 18M18 6L6 18',
+  move: 'M12 3V21M6 9L12 3L18 9M6 15L12 21L18 15',
   expense: 'M4 12H20',
   check: 'M4 12L9 17L20 6',
   search: 'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21',
@@ -176,7 +177,7 @@ function show(title, body) {
   sheet.setAttribute('aria-labelledby', 'sheet-title')
   sheet.classList.toggle('add-menu', title.startsWith('Добавить ·'))
   dirty = false
-  sheet.innerHTML = `<div class="sheethead"><h2 id="sheet-title" tabindex="-1" autofocus>${escapeHTML(title)}</h2>${iconBtn('close', 'Закрыть')}</div>${body}`
+  sheet.innerHTML = `<div class="grip" aria-hidden="true"></div><div class="sheethead"><h2 id="sheet-title" tabindex="-1" autofocus>${escapeHTML(title)}</h2>${iconBtn('close', 'Закрыть')}</div>${body}`
   sheet.classList.toggle('searching', !!sheet.querySelector('#results'))
   const phone = sheet.querySelector('input[name=phone]')
   if (phone) bindPhone(phone)
@@ -232,9 +233,9 @@ function hourly(list) {
   const blocks = list.map(
     (
       x,
-    ) => `<div class="bar ${paid(x) && paid(x) === x.amount ? 'settled' : ''}" style="top:${x.start * scale}px;height:${x.duration * scale - 2}px">
+    ) => `<div class="bar ${x.duration <= 35 ? 'compact' : ''} ${paid(x) && paid(x) === x.amount ? 'settled' : ''}" style="top:${x.start * scale}px;height:${x.duration * scale - 2}px">
  ${button('edit:' + x.id, `<b>${time(x.start)} · ${esc(clientName(x.client) || x.title)}</b>${x.duration >= 25 ? `<small>${esc(x.title)} · ${time(end(x))} ${x.amount ? rub(x.amount) : ''}</small>` : ''}`, 'event')}
- ${button('move:' + x.id, '↕', 'drag')}</div>`,
+ ${button('move:' + x.id, icon('move'), 'drag')}</div>`,
   )
   return `<div class="timeline" style="height:${1440 * scale}px">${hours.join('')}${blocks.join('')}
  ${day === today() ? `<div class="now" style="top:${now() * scale}px"><time>${time(now())}</time><i></i></div>` : ''}</div>`
@@ -374,7 +375,26 @@ function render(position, changed) {
    .join('')}</nav>`
   const nav = app.querySelector('.tabs')
   const main = app.querySelector('main')
-  main.innerHTML = { calendar, money: finance, people: clients, more }[page]()
+  const html = { calendar, money: finance, people: clients, more }[page]()
+  const empty = main.querySelector('.empty-day')
+  const keepEmpty = page === 'calendar' && empty && html.includes('class="empty-day"')
+  if (keepEmpty) {
+    const next = document.createElement('template')
+    next.innerHTML = html
+    const root = next.content
+    for (const selector of ['.head', '.month', '.week', '.stats', '.empty-day b']) {
+      const current = main.querySelector(selector)
+      const replacement = root.querySelector(selector)
+      if (!current.isEqualNode(replacement)) current.replaceWith(replacement)
+    }
+    const schedule = empty.parentElement
+    const incoming = root.querySelector('.schedule')
+    if (!schedule.isEqualNode(incoming)) {
+      while (empty.nextElementSibling) empty.nextElementSibling.remove()
+      incoming.firstElementChild.remove()
+      schedule.append(...incoming.children)
+    }
+  } else main.innerHTML = html
   for (const tab of nav.children) {
     const active = tab.dataset.do === page
     tab.classList.toggle('active', active)
@@ -396,7 +416,7 @@ function render(position, changed) {
   const focus = target || app.querySelector('.now') || app.querySelector('.entry,.bar')
   const offset = (el) => el.getBoundingClientRect().top - scroll.getBoundingClientRect().top
   scroll.scrollTop =
-    position ??
+    position ?? (keepEmpty && timeline === !!main.dataset.grid ? scroll.scrollTop : undefined) ??
     (target
       ? offset(target) - 70
       : (positions.get(key) ??
@@ -407,6 +427,7 @@ function render(position, changed) {
           : timeline && page === 'calendar'
             ? work(day)[0] * scale
             : 0)))
+  main.dataset.grid = timeline ? "1" : ""
   let timer
   scroll.onscroll = () => {
     positions.set(key, scroll.scrollTop)
@@ -618,9 +639,10 @@ function clientForm(id) {
   sheet.querySelector('form').onsubmit = (e) => {
     e.preventDefault()
     const data = Object.fromEntries(new FormData(e.target))
+    if (c && data.phone === displayPhone(c.phone)) data.phone = c.phone
     data.name = data.name.trim()
     if (!data.name) return alert('Введите имя')
-    if (!validPhone(e.target.elements.phone)) return
+    if (data.phone !== c?.phone && !validPhone(e.target.elements.phone)) return
     const digits = phoneKey(data.phone)
     if (digits && db.clients.some(x => x.id !== id && phoneKey(x.phone) === digits)
       && !confirm('Этот номер уже указан у другого клиента. Сохранить ещё одного клиента?')) return
@@ -674,11 +696,32 @@ function phoneDraft(value) {
 }
 function bindPhone(input) {
   input.inputMode = 'tel'
-  input.placeholder = '+7 (___) ___-__-__'
+  const mask = '+7 (___) ___-__-__'
+  input.placeholder = mask
+  input.setAttribute('aria-description', '10 цифр после +7')
+  const control = document.createElement('span')
+  control.className = 'phone-control'
+  const hint = document.createElement('span')
+  hint.setAttribute('aria-hidden', 'true')
+  input.before(control)
+  control.append(input, hint)
   input.value = displayPhone(input.value)
+  // The tel field owns the text, selection and caret. Only the unused
+  // suffix is painted alongside it. Never append a mask to legacy values.
+  function syncMask() {
+    const value = input.value
+    hint.textContent = !value ? mask : value.startsWith('+7 (') || value === '+7'
+      ? ' '.repeat(value.length) + mask.slice(value.length) : ''
+  }
+  syncMask()
+  input.addEventListener('change', syncMask)
   function write(text, count) {
-    input.value = text
-    const position = count === 0 ? Math.min(4,text.length) : maskPhone('0'.repeat(count)).length
+    const slots = [4,5,6,9,10,11,13,14,16,17,18]
+    // Include each separator as soon as the preceding group is filled.
+    const end = slots[Math.max(0, digitsOf(text).length - 1)]
+    input.value = text && end > text.length ? text + mask.slice(text.length,end) : text
+    syncMask()
+    const position = Math.min(input.value.length, slots[count] ?? input.value.length)
     input.setSelectionRange(position,position)
     input.setCustomValidity('')
     dirty = true
@@ -958,7 +1001,10 @@ function bindClientPicker(form, preset) {
     adding = key === 'newClient'
     if (adding && lookup.value && !name.value) {
       const value = lookup.value.trim()
-      if (/^[+()\d\s-]+$/.test(value)) el.phone.value = phoneDraft(value)
+      if (/^[+()\d\s-]+$/.test(value)) {
+        el.phone.value = phoneDraft(value)
+        el.phone.dispatchEvent(new Event('input'))
+      }
       else name.value = value.slice(0,80)
     }
     el.client.value = id || ''
@@ -1021,7 +1067,7 @@ function itemForm(type, item, options = {}) {
     : ''
 
   const schedule = scheduled
-    ? pair(dateField(d), field('Начало', 'start', time(start), 'type="time" required')) +
+    ? pair(dateField(d), `<label class="start-time">Начало<input type="time" lang="ru" name="start" required value="${time(start)}"><span aria-hidden="true">${time(start)}</span></label>`) +
       '<div id="slots"></div>' +
       (visit ? pair(durationField(len), priceField(preset?.amount)) : durationField(len)) +
       '<div role="status" id="warning"></div>'
@@ -1061,8 +1107,28 @@ function itemForm(type, item, options = {}) {
   )
   const f = sheet.querySelector('form'),
     el = f.elements
+  function selectTime(chip, initial = false) {
+    f.querySelector('.start-time span').textContent = el.start.value || '––:––'
+    const old = f.querySelector('#slots .chosen')
+    if (old !== chip) {
+      old?.classList.remove('chosen')
+      old?.setAttribute('aria-pressed', 'false')
+      chip?.classList.add('chosen')
+      chip?.setAttribute('aria-pressed', 'true')
+    }
+    if (!chip) return
+    const row = chip.parentElement
+    const bounds = row.getBoundingClientRect()
+    const rect = chip.getBoundingClientRect()
+    const dx = Math.min(0, rect.left - bounds.left - 4) + Math.max(0, rect.right - bounds.right + 4)
+    if (Math.abs(dx) > .5) row.scrollBy({
+      left: dx, behavior: initial || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+    })
+  }
+  let slotKey
   function refresh(auto = false) {
-    if (!scheduled || !el.day.value || !el.start.value) return
+    if (!scheduled) return
+    if (!el.day.value || !el.start.value) return selectTime(null)
     const date = el.day.value,
       n = +el.duration.value
     const times = n >= 15 ? slots(date, n, item?.id) : []
@@ -1071,10 +1137,17 @@ function itemForm(type, item, options = {}) {
     const [a, b] = work(date)
     const warn = conflict(date, t, n, item?.id) || (t < a || t + n > b ? 'Вне рабочего времени' : '')
     f.querySelector('#warning').textContent = warn
-    f.querySelector('#slots').innerHTML =
-      `<small>Свободное время</small><div class="chips">${times.map((k) => button('picktime:' + k, time(k), k === t ? 'chosen' : '')).join('') || 'Нет подходящих окон'}</div>`
-    const chip = f.querySelector('#slots .chosen')
-    if (chip) chip.parentElement.scrollLeft = chip.offsetLeft
+    const key = times.join(',')
+    const initial = slotKey === undefined
+    if (slotKey !== key) {
+      const slots = f.querySelector('#slots')
+      const left = slots.querySelector('.chips')?.scrollLeft || 0
+      slots.innerHTML = '<small>Свободное время</small><div class="chips">' +
+        (times.map(k => button('picktime:' + k, time(k), '')).join('') || 'Нет подходящих окон') + '</div>'
+      slots.querySelector('.chips').scrollLeft = left
+      slotKey = key
+    }
+    selectTime(f.querySelector('[data-do="picktime:' + t + '"]'), initial)
   }
   if (scheduled && !item) {
     el.count.required = true
@@ -1090,9 +1163,7 @@ function itemForm(type, item, options = {}) {
       if (key === 'picktime') {
         el.start.value = time(+v)
         dirty = true
-        const chips = f.querySelector('#slots .chips')
-        chips.querySelector('.chosen')?.classList.remove('chosen')
-        e.target.closest('button').classList.add('chosen')
+        selectTime(e.target.closest('button'))
         f.querySelector('#warning').textContent = ''
       }
       if (key === 'fill') {
@@ -1250,7 +1321,7 @@ function more() {
  <h2>Данные</h2>
  <p>${reminder() ? 'Сохраните копию. ' : ''}${localStorage.getItem(exportKey) ? 'Последний экспорт · ' + esc(russianDate(localStorage.getItem(exportKey))) : ''}</p><p>Записи только на этом устройстве. Перед сменой телефона сохраните копию в «Файлы».</p>
   ${button('export', 'Сохранить резервную копию', 'primary')}${button('import', 'Восстановить из файла', 'secondary')}<input hidden type="file" id="file" accept=".json,application/json">
-  <details><summary>Подсказки и установка</summary><p>В сетке часов тяните ↕ для переноса записи.</p><p>В Safari нажмите «Поделиться» → «На экран Домой» → «Открыть как веб-приложение». Начните вести записи после запуска с иконки.</p></details>
+  <details><summary>Подсказки и установка</summary><p>В сетке часов тяните за стрелки вверх и вниз в углу записи, чтобы перенести её.</p><p>В Safari нажмите «Поделиться» → «На экран Домой» → «Открыть как веб-приложение». Начните вести записи после запуска с иконки.</p></details>
   <p id="offline">Проверяем доступ без интернета…</p></section>`
 }
 

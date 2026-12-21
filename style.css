@@ -465,18 +465,9 @@ summary {
   --tint: #faf9fcf5;
   border-radius: 34px 34px 0 0;
 }
-#sheet:before {
-  content: '';
-  display: block;
-  width: 52px;
-  height: 5px;
-  background: #b8b7bd;
-  margin: 12px auto 0;
-  border-radius: 4px;
-}
+
 #sheet::backdrop {
   background: #38374924;
-
 }
 .sheethead {
   background: #faf9fce6;
@@ -599,12 +590,6 @@ button.secondary {
     width: 44px;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-
-  .chips .chosen {
-    animation: segment-in 0.23s ease-out;
-  }
-}
 
 .booking {
   gap: 4px;
@@ -649,12 +634,12 @@ button.secondary {
 }
 #slots .chips {
   padding-bottom: 3px;
-  scroll-snap-type: x mandatory;
+  padding-inline: 4px;
+  overflow-anchor: none;
 }
 #slots button {
   flex: 0 0 calc((100% - 20px) / 3);
   padding: 0 5px;
-  scroll-snap-align: start;
 }
 .save {
   bottom: calc(-20px - env(safe-area-inset-bottom));
@@ -706,12 +691,17 @@ button.secondary {
 }
 .bar .event {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: max-content minmax(0, 1fr);
   align-content: start;
   padding: 12px;
   gap: 4px;
   overflow: hidden;
 }
-.bar b {
+.bar.compact .event { padding-block: 8px; }
+.bar .event small { overflow: hidden; overflow-wrap: anywhere; }
+.bar.compact small, .bar b {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -728,7 +718,6 @@ button.secondary {
 .bar.lift {
   z-index: 4;
   box-shadow: 0 12px 26px #47363425;
-  scale: 1.02;
 }
 .bar.clash {
   background: #ffcac0;
@@ -961,7 +950,7 @@ input[type=search] { appearance: none; }
 #sheet .booking input[type=number]::-webkit-inner-spin-button { appearance: none; }
 @media (prefers-reduced-motion: no-preference) {
   .tabs::before { transition: transform 290ms var(--settle), width 250ms var(--settle); }
-  .empty-day { animation: appear-up 175ms var(--settle); }
+
   body:has(#sheet.leaving) #notice:not(:empty) { animation-delay: 120ms; animation-fill-mode: backwards; }
 }
 
@@ -1094,3 +1083,24 @@ header .month { text-align: left; }
 }
 
 #sheet input[name=phone] { padding-inline: 5px; font-variant-numeric: tabular-nums; }
+
+.drag { flex: 0 0 44px; display: grid; place-items: center; color: var(--accent); }
+.drag svg { width: 20px; height: 20px; }
+.sheethead, #sheet .grip { touch-action: none; user-select: none; -webkit-user-select: none; }
+#sheet .grip { width: 100%; height: 17px; margin: 0; background: none; flex: none; padding-top: 12px; }
+.grip::after { content: ''; display: block; width: 52px; height: 5px; background: #b8b7bd; margin: auto; border-radius: 4px; }
+#sheet::backdrop { opacity: var(--shade, 1); }
+.start-time { position: relative; }
+#sheet .start-time input { opacity: 0; }
+.start-time span {
+  position: absolute; inset: auto 0 0; height: 44px; display: flex; align-items: center;
+  font-size: 16px; font-weight: 400; font-variant-numeric: tabular-nums;
+  color: var(--ink); pointer-events: none; padding-inline: 8px;
+  background: #fdfcfe; border: 1px solid #e6e2df; border-radius: 14px;
+}
+.start-time input:focus + span { border-color: #e78958; box-shadow: 0 0 0 3px #f1925129; }
+@media (prefers-reduced-motion: no-preference) {
+  .start-time span { transition: border-color 180ms, box-shadow 180ms; }
+}
+
+header .month { line-height: 1.15; min-height: max(44px, 2.3em); }
