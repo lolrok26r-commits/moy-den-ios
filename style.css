@@ -1056,8 +1056,12 @@ header .month { text-align: left; }
   background: #fcfbfd;
 }
 @media (prefers-reduced-motion: no-preference) {
-  #matches:not([hidden]) { animation: appear-up 140ms var(--settle); }
+  /* The popover is a solid surface throughout; fading it exposes the form below. */
+  #matches:not([hidden]) { animation: matches-in calc(140ms * var(--theme-motion-list-scale,1)) var(--theme-motion-list-ease,var(--settle)); }
+  html[data-theme-motion-list=instant] #matches:not([hidden]) { animation:none; }
 }
+
+@keyframes matches-in { from { translate:0 4px; } to { translate:0 0; } }
 
 .balance .pair { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .balance .pair > span { flex: 1 1 auto; min-width: 0; max-width: 100%; }

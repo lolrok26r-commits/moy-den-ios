@@ -1,0 +1,12 @@
+.notify-settings{display:grid;gap:14px;padding-block:0 10px;color:var(--ink)}
+.notify-card,.notify-server{display:grid;gap:10px;padding:17px;border-radius:22px;border:1px solid var(--line);background:var(--tint,#fffc)}
+.notify-head{display:flex;align-items:center;gap:12px}.notify-head h3,.notify-card h3{font-size:17px;font-weight:650;letter-spacing:-.3px}.notify-head p{margin-top:3px}
+.notify-glyph{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:15px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.notify-choice{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-size:15px}
+.notify-choice select,.notify-field input{padding:9px 10px;min-height:42px;border:1px solid var(--line);border-radius:13px;background:var(--paper);color:var(--ink)}
+.notify-field{display:grid;gap:5px;font-size:14px;font-weight:600}.notify-field input{width:100%;font-weight:400;font-size:16px}
+#sheet .notify-status{min-height:43px;padding:9px 10px;background:color-mix(in srgb,var(--accent) 7%,transparent);border-radius:13px;color:var(--ink);font-size:14px}
+.notify-settings button{width:100%;min-height:44px;padding-inline:12px;white-space:normal}.notify-settings button:disabled{opacity:.55;cursor:default}
+.notify-settings button[hidden]{display:none}.notify-server summary{font-weight:600;color:var(--accent)}.notify-server[open]>:not(summary){margin-block-start:10px}
+#sheet .notify-foot{font-size:13px;padding:1px 5px}
+@media (max-width:375px){.notify-card,.notify-server{padding:13px}.notify-choice{font-size:14px}}

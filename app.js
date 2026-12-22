@@ -2,6 +2,7 @@ const app = document.querySelector('#app')
 const sheet = document.querySelector('#sheet')
 const notice = document.querySelector('#notice')
 const storageKey = 'atelier-v1:' + new URL('./', location.href).pathname
+const BUILD_VERSION='crystal-9'
 const pad = (n) => String(n).padStart(2, '0')
 const dateKey = (d) => [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
 const today = () => dateKey(new Date())
@@ -15,8 +16,11 @@ const monday = (day) => shift(day, -((asDate(day).getDay() + 6) % 7))
 const pretty = (day, options = { day: 'numeric', month: 'short' }) =>
   asDate(day).toLocaleDateString('ru-RU', options)
 const rubles = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2, useGrouping: true })
-const rub = amount => hiddenMoney ? '•••' : rubles.format(amount / 100) + '\u00a0₽'
-const amountInput = cents => String(cents / 100).replace('.', ',')
+const kopecks = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: true })
+const amountInput = cents => (cents % 100 ? kopecks : rubles).format(cents / 100)
+const formattedMoney = amount => amountInput(amount) + '\u00a0₽'
+const rub = amount => hiddenMoney ? '•••' : formattedMoney(amount)
+const moneySize = (amount,base=40) => Math.min(base, Math.max(base===40?18:12, Math.floor((base===40?495:220)/formattedMoney(amount).length)))
 const escapeHTML = (value) =>
   String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -46,6 +50,10 @@ const paths = {
   move: 'M12 3V21M6 9L12 3L18 9M6 15L12 21L18 15',
   expense: 'M4 12H20',
   check: 'M4 12L9 17L20 6',
+  pencil: 'M4 20L5 15L16 4L20 8L9 19L4 20M14 6L18 10',
+  trendUp: 'M4 18L18 4M10 4H18V12',
+  trendDown: 'M4 6L18 20M10 20H18V12',
+  trash: 'M4 6H20M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17',
   search: 'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21',
 }
 const icon = (name) =>
@@ -117,7 +125,37 @@ function conflict(d, t, len, exclude) {
   if (events(d).some((x) => x.id !== exclude && x.start < t + len && end(x) > t)) return 'Время занято'
   return ''
 }
-let undoData,
+const confirmation = document.querySelector('#confirmation')
+let pendingDialog
+function appDialog(message, options = {}) {
+  if (pendingDialog) return Promise.resolve(false)
+  const { question = false, accept = 'ОК', danger = false } = options
+  const origin = document.activeElement
+  return new Promise(resolve => {
+    pendingDialog = resolve
+    confirmation.innerHTML = `<section><h2 id="confirm-title">${esc(question ? 'Подтверждение' : 'Мой день')}</h2><p id="confirm-message">${esc(message)}</p><div class="confirm-actions ${question ? 'pair' : ''}">${question ? '<button type="button" class="secondary" data-answer="no">Отменить</button>' : ''}<button type="button" class="${danger ? 'danger' : 'primary'}" data-answer="yes">${esc(accept)}</button></div></section>`
+    function finish(answer) {
+      if (!pendingDialog) return
+      const callback = pendingDialog
+      confirmation.oncancel = confirmation.onclick = null
+      confirmation.classList.add('finishing')
+      const completed=()=>{pendingDialog=null;confirmation.close();confirmation.classList.remove('finishing');if(origin?.isConnected)origin.focus({preventScroll:true});callback(answer)}
+      const distance=innerHeight-confirmation.getBoundingClientRect().top+12
+      const a=motion.animate(confirmation,[{transform:'translateY(0)'},{transform:'translateY('+distance+'px)'}],145,0,undefined,'window')
+      if(a) a.onfinish=completed; else completed()
+    }
+    confirmation.oncancel = event => { event.preventDefault(); finish(false) }
+    confirmation.onclick = event => {
+      const answer = event.target.closest('[data-answer]')?.dataset.answer
+      if (answer) finish(answer === 'yes')
+    }
+    confirmation.showModal()
+    confirmation.querySelector(question ? '[data-answer=no]' : '[data-answer=yes]').focus({ preventScroll:true })
+  })
+}
+const appConfirm = (message, accept = 'Подтвердить', danger = false) => appDialog(message, {question:true, accept, danger})
+const appAlert = message => appDialog(message)
+let undoData, undoContext,
   toastTimer,
   dirty = false
 function toast(message, reversible = false) {
@@ -126,27 +164,29 @@ function toast(message, reversible = false) {
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (notice.textContent = ''), 3200)
 }
-function commit(next, undo = false, message = 'Сохранено') {
+function commit(next, undo = false, message = 'Сохранено', context = null) {
   try {
     if (localStorage.getItem(storageKey) !== snapshot) {
-      alert('Данные изменились в другом окне. Обновите страницу перед сохранением.')
+      appAlert('Данные изменились в другом окне. Обновите страницу перед сохранением.')
       return false
     }
     if (!validBackup(next)) {
-      alert('Некорректные данные. Проверьте поля и дату.')
+      appAlert('Некорректные данные. Проверьте поля и дату.')
       return false
     }
     const data = JSON.stringify(next)
     localStorage.setItem(storageKey, data)
     undoData = undo ? null : db
+    undoContext = undo ? null : context
     dirty = false
     snapshot = data
     db = next
+    try { reminders.refresh(db.items) } catch {}
     motion.closeSheet()
     toast(undo ? 'Действие отменено' : message, !undo)
     return true
   } catch {
-    alert('Сохранение не удалось. Проверьте свободное место и доступ к хранилищу.')
+    appAlert('Сохранение не удалось. Проверьте свободное место и доступ к хранилищу.')
     return false
   }
 }
@@ -163,10 +203,11 @@ function totals(items) {
 }
 function summary(items) {
   const t = totals(items)
-  const values = { Доходы: t.income, Расходы: t.expense, Прибыль: t.income - t.expense }
+  const net = t.income - t.expense
+  const values = { Доходы: t.income, Расходы: t.expense, [hiddenMoney ? 'Итог' : net < 0 ? 'Убыток' : net > 0 ? 'Прибыль' : 'Итог']: net }
   const cells = Object.entries(values).map(
     ([label, amount]) =>
-      `<div><small>${label}</small><strong data-amount="${amount}">${rub(amount)}</strong></div>`,
+      `<div><small>${label}</small><strong data-amount="${hiddenMoney ? '' : amount}">${rub(amount)}</strong></div>`,
   )
   return `<div class="summary">${cells.join('')}</div>`
 }
@@ -181,6 +222,8 @@ function show(title, body) {
   sheet.classList.toggle('searching', !!sheet.querySelector('#results'))
   const phone = sheet.querySelector('input[name=phone]')
   if (phone) bindPhone(phone)
+  bindMoneyFields(sheet)
+  motion.setupDetails(sheet)
   motion.openSheet(previousHeight)
 }
 function monthGrid() {
@@ -220,68 +263,186 @@ const dayTitle = (d) => pretty(d, { weekday: 'long', day: 'numeric', month: 'lon
 const plural = (n, forms) => n + ' ' + forms[new Intl.PluralRules('ru').select(n)]
 const windowCount = (n) => plural(n, { one: 'окно', few: 'окна', many: 'окон' })
 const clientsCount = (n) => plural(n, { one: 'клиент', few: 'клиента', many: 'клиентов' })
-const eye = () =>
-  iconBtn(hiddenMoney ? 'hide' : 'eye', hiddenMoney ? 'Показать суммы' : 'Скрыть суммы', 'privacy')
+const eye = () => `<button type="button" class="icon privacy-eye" aria-label="${hiddenMoney ? 'Показать суммы' : 'Скрыть суммы'}" aria-pressed="${hiddenMoney}" data-do="privacy"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><g class="eye-body"><path d="${paths.eye}"/></g><path class="eye-slash" ${hiddenMoney ? '' : 'style="opacity:0"'} d="M3 3L21 21"/></svg></button>`
 
 let timeline = localStorage.getItem(storageKey + 'grid') === '1'
-const scale = 3.2
+let scale = Math.max(.65, Math.min(5.2, Number(localStorage.getItem(storageKey + 'scale')) || 3.2))
 function hourly(list) {
+  // Compute the same collision state before the timeline enters the DOM,
+  // so a rerender cannot briefly display two overlapping time labels.
+  const currentMinute=day===today()?now():null
   const hours = Array.from(
     { length: 24 },
-    (_, i) => `<div class="rule" style="top:${i * 60 * scale}px"><small>${pad(i)}:00</small></div>`,
+    (_, i) => {
+      const overlap=currentMinute!==null&&Math.abs(i*60-currentMinute)*scale<17
+      return `<div class="rule${overlap?' overlapping':''}" data-hour="${i}" style="top:${i * 60 * scale}px"><small${overlap?' aria-hidden="true"':''}>${pad(i)}:00</small></div>`
+    },
   )
   const blocks = list.map(
     (
       x,
-    ) => `<div class="bar ${x.duration <= 35 ? 'compact' : ''} ${paid(x) && paid(x) === x.amount ? 'settled' : ''}" style="top:${x.start * scale}px;height:${x.duration * scale - 2}px">
- ${button('edit:' + x.id, `<b>${time(x.start)} · ${esc(clientName(x.client) || x.title)}</b>${x.duration >= 25 ? `<small>${esc(x.title)} · ${time(end(x))} ${x.amount ? rub(x.amount) : ''}</small>` : ''}`, 'event')}
+    ) => `<div class="bar ${x.duration <= 35 ? 'compact' : ''} ${paid(x) && paid(x) === x.amount ? 'settled' : ''}" data-start="${x.start}" data-duration="${x.duration}" style="top:${x.start * scale}px;height:${Math.max(12,x.duration * scale - 2)}px">
+ ${button('edit:' + x.id, `<b>${time(x.start)} · ${esc(clientName(x.client) || x.title)}</b>${x.duration >= 25 ? `<small>${esc(x.title)} · <span class="drag-end">${time(end(x))}</span> ${x.amount ? '<span class="price">'+rub(x.amount)+'</span>' : ''}</small>` : ''}`, 'event')}
  ${button('move:' + x.id, icon('move'), 'drag')}</div>`,
   )
-  return `<div class="timeline" style="height:${1440 * scale}px">${hours.join('')}${blocks.join('')}
- ${day === today() ? `<div class="now" style="top:${now() * scale}px"><time>${time(now())}</time><i></i></div>` : ''}</div>`
+  return `<div class="timeline" style="height:${1440 * scale}px" data-scale="${scale}">${hours.join('')}${blocks.join('')}
+ ${currentMinute!==null ? `<div class="now" data-minute="${currentMinute}" style="top:${currentMinute * scale}px"><time>${time(currentMinute)}</time><i></i></div>` : ''}</div>`
 }
 let dragging = false
-app.addEventListener('pointerdown', (e) => {
-  const handle = e.target.closest('.drag')
-  if (!handle || !e.isPrimary || e.button !== 0) return
-  const x = find('items', handle.dataset.do.split(':')[1]),
-    bar = handle.parentElement
-  handle.setPointerCapture(e.pointerId)
-  let t = x.start
-  dragging = true
-  handle.onpointermove = (ev) => {
-    t = Math.min(
-      1440 - x.duration,
-      Math.max(0, x.start + 15 * Math.round((ev.clientY - e.clientY) / (15 * scale))),
-    )
-    bar.style.translate = '0 ' + (t - x.start) * scale + 'px'
-    bar.classList.add('lift')
-    bar.querySelector('b').textContent = time(t) + ' – ' + time(t + x.duration)
-    bar.classList.toggle('clash', !!conflict(day, t, x.duration, x.id))
+// Same-day Undo starts from the actual old viewport rect synchronously.
+// The first painted frame establishes the clock, so a busy compositor
+// cannot consume the beginning and turn a smooth ease into a jump.
+const calendarUndoFrames=new WeakMap()
+function animateCalendarUndo(card,delta){
+  if(Math.abs(delta)<1||motion.isReduced('list'))return
+  const duration=Math.max(180,Math.min(280,180+Math.abs(delta)*.35))*(Number(window.theme?.motion?.('list')?.durationScale)||1)
+  card.style.translate='0 '+delta+'px'
+  const state={frame:0,start:null}
+  calendarUndoFrames.set(card,state)
+  function tick(now){
+    if(!card.isConnected||calendarUndoFrames.get(card)!==state)return
+    if(state.start===null)state.start=now
+    const t=Math.min(1,(now-state.start)/duration),p=t*t*(3-2*t)
+    card.style.translate='0 '+(delta*(1-p))+'px'
+    if(t<1)state.frame=requestAnimationFrame(tick)
+    else {card.style.removeProperty('translate');calendarUndoFrames.delete(card)}
   }
-  handle.onlostpointercapture =
-    handle.onpointercancel =
-    handle.onpointerup =
-      (ev) => {
-        handle.onlostpointercapture =
-          handle.onpointercancel =
-          handle.onpointerup =
-          handle.onpointermove =
-            null
-        dragging = false
-        swipe = null
-        if (t !== x.start && ev.type === 'pointerup') {
-          const error = conflict(day, t, x.duration, x.id)
-          const [a, b] = work(day)
-          if (error) toast(error)
-          else if (
-            confirm('Перенести на ' + time(t) + (t < a || t + x.duration > b ? ' вне смены' : '') + '?')
-          ) {
-            commit({ ...db, items: db.items.map((y) => (y === x ? { ...x, start: t } : y)) })
-          }
-        }
-        if (bar.classList.contains('lift')) render(app.querySelector('.scroller').scrollTop)
-      }
+  state.frame=requestAnimationFrame(tick)
+}
+let ignoreGridClick = 0
+let pinching = null
+function layoutTimeline(grid) {
+  if (!grid) return
+  grid.dataset.scale = scale
+  grid.style.height = 1440 * scale + 'px'
+  for (const rule of grid.querySelectorAll('.rule')) rule.style.top = Number(rule.dataset.hour) * 60 * scale + 'px'
+  for (const bar of grid.querySelectorAll('.bar')) {
+    bar.style.top = Number(bar.dataset.start) * scale + 'px'
+    bar.style.height = Math.max(12, Number(bar.dataset.duration) * scale - 2) + 'px'
+    bar.classList.toggle('zoom-compact', Number(bar.dataset.duration) * scale < 54)
+  }
+  const line = grid.querySelector('.now')
+  if (line) line.style.top = now() * scale + 'px'
+  const currentMinute = now()
+  grid.querySelectorAll('.rule').forEach(rule => {
+    const overlap = line && Math.abs(Number(rule.dataset.hour) * 60 - currentMinute) * scale < 17
+    rule.classList.toggle('overlapping', !!overlap)
+    if (overlap) rule.querySelector('small').setAttribute('aria-hidden', 'true')
+    else rule.querySelector('small').removeAttribute('aria-hidden')
+  })
+}
+function changeScale(next, center, grid, scroll) {
+  if (!grid || !scroll) return
+  next = Math.min(5.2, Math.max(.65, next))
+  const anchor = (center - grid.getBoundingClientRect().top) / scale
+  scale = next
+  layoutTimeline(grid)
+  scroll.scrollTop += grid.getBoundingClientRect().top + anchor * scale - center
+}
+app.addEventListener('touchstart', event => {
+  if (dragging || event.touches.length !== 2 || !event.target.closest('.timeline')) return
+  const grid = event.target.closest('.timeline'), scroll = grid.closest('.scroller')
+  const [a,b] = event.touches
+  pinching = { grid, scroll, distance: Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY), scale }
+  swipe = null
+}, { passive:true })
+app.addEventListener('touchmove', event => {
+  if (!pinching || event.touches.length !== 2) return
+  event.preventDefault()
+  const [a,b] = event.touches
+  const dist = Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)
+  if (pinching.distance > 0) changeScale(pinching.scale * dist / pinching.distance, (a.clientY+b.clientY)/2, pinching.grid, pinching.scroll)
+}, { passive:false })
+function stopPinch() {
+  if (!pinching) return
+  pinching = null
+  ignoreGridClick = performance.now() + 400
+  localStorage.setItem(storageKey + 'scale', scale)
+}
+for (const name of ['touchend','touchcancel']) app.addEventListener(name, stopPinch)
+app.addEventListener('pointerdown', e => {
+  const handle = e.target.closest('.drag')
+  if (!handle || !e.isPrimary || e.button !== 0 || pinching || pendingDialog) return
+  const x = find('items', handle.dataset.do.split(':')[1]), bar = handle.parentElement
+  if (!x || !bar) return
+  const scroll = bar.closest('.scroller'), grid = bar.closest('.timeline')
+  const ghost = bar.cloneNode(false)
+  ghost.className = 'bar drag-ghost'
+  ghost.setAttribute('aria-hidden','true')
+  grid.append(ghost)
+  const title = bar.querySelector('b'), originalTitle = title.textContent
+  const endLabel=bar.querySelector('.drag-end'), originalEnd=endLabel?.textContent
+  handle.setPointerCapture(e.pointerId)
+  let t = x.start, y = e.clientY, delta = 0, displayDelta=0, frame, last = performance.now(), moved = false, previewed=false
+  const offset = y - bar.getBoundingClientRect().top
+  dragging = true
+  function update(ts) {
+    const edges = scroll.getBoundingClientRect()
+    const lower = Math.max(edges.top + 44, edges.bottom - 84)
+    const upper = edges.top + 58
+    const dt = Math.min(.035,(ts-last)/1000); last=ts
+    const velocity = y < upper ? -Math.min(800, (upper-y)*9) : y > lower ? Math.min(800,(y-lower)*9) : 0
+    if (moved) scroll.scrollTop += velocity*dt
+    const base = y - grid.getBoundingClientRect().top - offset
+    delta = Math.min((1440-x.duration-x.start)*scale,Math.max(-x.start*scale,base-x.start*scale))
+    t = Math.min(1440-x.duration,Math.max(0,Math.round((x.start+delta/scale)/15)*15))
+    if (moved) {
+      ghost.style.top = t*scale + 'px'
+      ghost.style.height = bar.style.height
+      ghost.classList.toggle('clash',!!conflict(day,t,x.duration,x.id))
+      const naturalTop=grid.getBoundingClientRect().top+x.start*scale
+      const navTop=app.querySelector('.tabs')?.getBoundingClientRect().top??edges.bottom-84
+      const viewTop=edges.top+12,viewBottom=Math.min(edges.bottom-84,navTop-10)
+      const visibleHeight=Math.min(bar.offsetHeight,100,Math.max(20,viewBottom-viewTop))
+      const clampedTop=Math.max(viewTop,Math.min(viewBottom-visibleHeight,naturalTop+delta))
+      displayDelta=clampedTop-naturalTop
+      bar.style.translate = '0 ' + displayDelta + 'px'
+      title.textContent = time(t) + originalTitle.slice(originalTitle.indexOf(' · '))
+      previewed=true
+      if(endLabel)endLabel.textContent=time(t+x.duration)
+      bar.classList.toggle('clash',!!conflict(day,t,x.duration,x.id))
+    }
+    frame=requestAnimationFrame(update)
+  }
+  frame=requestAnimationFrame(update)
+  handle.onpointermove = ev => {
+    y=ev.clientY
+    if (!moved && Math.abs(y-e.clientY)>5) {
+      moved=true
+      const undoMotion=calendarUndoFrames.get(bar)
+      if(undoMotion){cancelAnimationFrame(undoMotion.frame);calendarUndoFrames.delete(bar)}
+      bar.classList.add('lift'); ghost.classList.add('shown')
+    }
+  }
+  handle.onlostpointercapture = handle.onpointercancel = handle.onpointerup = async ev => {
+    handle.onlostpointercapture=handle.onpointercancel=handle.onpointerup=handle.onpointermove=null
+    cancelAnimationFrame(frame)
+    dragging=false; swipe=null
+    if (!moved) { ghost.remove(); return }
+    ignoreGridClick=performance.now()+450
+    const pos=scroll.scrollTop
+    const rollback=()=>{
+      bar.style.translate='0 0'; bar.classList.remove('lift','clash'); ghost.classList.remove('shown'); title.textContent=originalTitle;if(endLabel)endLabel.textContent=originalEnd
+      motion.animate(bar,[{translate:'0 '+displayDelta+'px',scale:1.025},{translate:'0 0',scale:1}],220,0,undefined,'list')
+      setTimeout(()=>ghost.remove(),220)
+    }
+    // Commit the displayed snapped target, not an unsampled extra time step.
+    // An ultra-fast gesture without a preview frame uses its final position.
+    if(ev.type==='pointerup'&&!previewed){
+      const finalMinute=(ev.clientY-grid.getBoundingClientRect().top-offset)/scale
+      t=Math.min(1440-x.duration,Math.max(0,Math.round(finalMinute/15)*15))
+    }
+    if (ev.type!=='pointerup' || t===x.start) { rollback(); return }
+    const error=conflict(day,t,x.duration,x.id), [a,b]=work(day)
+    if(error){toast(error);rollback();return}
+    const outside=t<a||t+x.duration>b
+    const from = bar.getBoundingClientRect().top
+    if (commit({...db,items:db.items.map(y=>y===x?{...x,start:t}:y)},false,outside?'Запись перенесена вне смены':'Запись перенесена',{kind:'move',id:x.id,fromDay:x.day,toDay:x.day})) {
+      render(pos)
+      const landed=app.querySelector('[data-do="edit:'+x.id+'"]')?.closest('.bar')
+      if(landed) motion.animate(landed,[{translate:'0 '+(from-landed.getBoundingClientRect().top)+'px',scale:1.025,boxShadow:'0 10px 24px #47363435'},{translate:'0 0',scale:1}],220,0,undefined,'list')
+    } else rollback()
+  }
 })
 
 function durationText(n) {
@@ -351,7 +512,7 @@ function calendar() {
   return `<header><div class="head"><h1>${button('today', day === today() ? 'Сегодня' : 'К сегодня', 'title')}</h1>${iconBtn(timeline ? 'list' : 'clock', timeline ? 'Список' : 'Сетка часов', 'layout')}${eye()}${iconBtn('search', 'Поиск')}</div>
  <div class="datebar">${button('picker', dayTitle(day) + icon('down'), 'month')}${arrows()}</div>
  <div class="week">${week}</div>
- <div class="stats">${button('details', clientsCount(visits.length), '')}${button('details', rub(net.income), '')}${button('windows', windowCount(intervals.length), '')}</div></header>
+ <div class="stats">${button('details', clientsCount(visits.length), '')}<button type="button" data-do="details" class="stats-money money-roll" style="--money-size:${moneySize(net.income,20)}px">${rub(net.income)}</button>${button('windows', windowCount(intervals.length), '')}</div>${timeline ? '<div class="zoom-tools">'+'<button type="button" data-do="zoomout" class="zoom-button" aria-label="Уменьшить масштаб">−</button>'+'<span>Масштаб</span>'+'<button type="button" data-do="zoomin" class="zoom-button" aria-label="Увеличить масштаб">＋</button>'+'</div>' : ''}</header>
  <section class="scroller"><div class="schedule">
  ${!visits.length ? `<div class="empty-day"><b>${work(day)[1] ? 'На этот день записей нет' : 'Выходной'}</b>${button('visit', icon('plus') + ' Записать клиента', 'secondary')}</div>` : ''}
  ${timeline ? hourly(list) : lines.map((l) => l.html).join('')}
@@ -377,7 +538,7 @@ function render(position, changed) {
   const main = app.querySelector('main')
   const html = { calendar, money: finance, people: clients, more }[page]()
   const empty = main.querySelector('.empty-day')
-  const keepEmpty = page === 'calendar' && empty && html.includes('class="empty-day"')
+  const keepEmpty = page === 'calendar' && empty && html.includes('class="empty-day"') && timeline === !!main.dataset.grid
   if (keepEmpty) {
     const next = document.createElement('template')
     next.innerHTML = html
@@ -385,7 +546,7 @@ function render(position, changed) {
     for (const selector of ['.head', '.month', '.week', '.stats', '.empty-day b']) {
       const current = main.querySelector(selector)
       const replacement = root.querySelector(selector)
-      if (!current.isEqualNode(replacement)) current.replaceWith(replacement)
+      if (current && replacement && !current.isEqualNode(replacement)) current.replaceWith(replacement)
     }
     const schedule = empty.parentElement
     const incoming = root.querySelector('.schedule')
@@ -436,6 +597,9 @@ function render(position, changed) {
     timer = setTimeout(() => scroll.parentNode?.classList.remove('moving'), 300)
   }
   finishMove?.()
+  motion.setupDetails(main)
+  motion.bindSwipe(main)
+  layoutTimeline(main.querySelector('.timeline'))
   motion.render(changed)
   if (page === 'more' && navigator.serviceWorker)
     navigator.serviceWorker.ready.then(() => {
@@ -457,12 +621,36 @@ function row(x, outstanding = false) {
   const amount = (outstanding || partial) ? 'Осталось ' + rub(x.amount - paid(x)) : x.type === 'block' ? ''
     : (spend ? '−' : x.pay ? '+' : '') + rub(x.amount)
   const tone = (outstanding || partial) ? 'status' : spend ? 'out' : x.pay ? 'in' : ''
-  return button(action,
+  const row = button(action,
     `<span class="row-title">${esc(title)}</span>${visit ? '<span class="row-service">' + esc(x.title) + '</span>' : ''}
      <small>${pretty(x.day)} ${visit && !operation ? time(x.start) : ''} · ${note}</small><b class="${tone}">${amount}</b>`,
-    'row record' + (partial || outstanding || amount.length > 11 ? ' stacked' : ''))
-
+    'row record' + (partial || outstanding || formattedMoney(x.amount).length > 10 ? ' stacked' : ''))
+  if (!operation || outstanding) return row
+  const del = visit ? 'deletepayment:' + x.id + ':' + x.paymentIndex : 'delete:items:' + x.id
+  return `<div class="swipe-row"><div class="swipe-action edit-action" aria-hidden="true">${icon('pencil')}</div><div class="swipe-action delete-action" aria-hidden="true">${icon('trash')}</div>${row}<button type="button" class="swipe-access swipe-edit" data-do="${action}" aria-label="Редактировать операцию">${icon('pencil')}</button><button type="button" class="swipe-access swipe-delete" data-do="${del}" aria-label="Удалить операцию">${icon('trash')}</button></div>`
 }
+// A committed full left swipe is the sole confirmation-free deletion path.
+// Manual form/keyboard delete still uses the existing confirmation dialog.
+function deleteFinanceSwipe(action) {
+  if(page!=='money'||sheet.open||pendingDialog)return false
+  const [kind,uid,index]=action.split(':')
+  if(kind==='deletepayment'){
+    const item=find('items',uid),i=Number(index)
+    if(!item||item.type!=='visit'||!Number.isInteger(i))return false
+    const list=payments(item)
+    if(!list[i])return false
+    const next={...item,payments:list.filter((_,k)=>k!==i)}
+    next.pay=next.payments.at(-1)?.pay||''
+    return commit({...db,items:db.items.map(x=>x===item?next:x)},false,'Платёж удалён',{kind:'swipe',action})
+  }
+  if(kind==='delete'&&uid==='items'){
+    const item=find('items',index)
+    if(!item||!['income','expense'].includes(item.type))return false
+    return commit({...db,items:db.items.filter(x=>x!==item)},false,'Операция удалена',{kind:'swipe',action})
+  }
+  return false
+}
+function finishFinanceSwipe(){if(page==='money')updateFinance(false,true)}
 function rows(items, outstanding = false) {
   return (
     items
@@ -479,33 +667,94 @@ function bounds(d) {
   return [a, moveMonth(a, period === 'year' ? 12 : 1)]
 }
 // Keep the scroll container, selected control and glass surfaces mounted.
-function updateFinance() {
+function updateFinance(privacy = false, swipeComplete = false, restoreAction = null) {
   const panel = app.querySelector('.panel')
-  const next = document.createElement('template')
-  next.innerHTML = finance()
+  const savedScroll=panel.scrollTop
+  let restoring=false
+  const next = document.createElement('template'); next.innerHTML = finance()
   const segment = panel.querySelector('.segment')
   segment.style.cssText = next.content.querySelector('.segment').style.cssText
   for (const button of segment.children) {
     const selected = button.dataset.do === 'period:' + period
-    button.classList.toggle('chosen', selected)
-    button.setAttribute('aria-pressed', selected)
+    button.classList.toggle('chosen', selected); button.setAttribute('aria-pressed', selected)
   }
-  for (const selector of ['.head [data-do="privacy"]', '.datebar .month', '.profit', '.plot',
-    '.balance .pair', 'details', '.operations']) {
-    const old = panel.querySelector(selector)
-    const fresh = next.content.querySelector(selector)
-    if (old.open) fresh.open = true
-    if (old.isEqualNode(fresh)) continue
-    if (selector.startsWith('.head')) old.replaceWith(fresh)
-    else {
-      const prior = old.querySelector('polyline')?.getAttribute('points')
-      old.replaceChildren(...fresh.childNodes)
-      if (selector === '.plot') motion.plot(old, prior)
-      else if (selector === '.balance .pair') old.querySelectorAll('b').forEach(el => motion.refresh(el))
-      else motion.refresh(old)
+  const eye = panel.querySelector('.privacy-eye')
+  if (privacy) motion.blinkEye(eye,hiddenMoney)
+  const balance=panel.querySelector('.balance')
+  balance.dataset.net=next.content.querySelector('.balance').dataset.net
+  const label=balance.querySelector('.net-label'), newLabel=next.content.querySelector('.net-label')
+  if(label.textContent!==newLabel.textContent){label.textContent=newLabel.textContent;motion.refresh(label)}
+  for(const [old,fresh] of [...panel.querySelectorAll('.money-roll')].map((el,i)=>[el,next.content.querySelectorAll('.money-roll')[i]])){
+    const value=fresh.textContent
+    old.style.setProperty("--money-size",fresh.style.getPropertyValue("--money-size"))
+    if((old.dataset.value ?? old.textContent)!==value) motion.rollMoney(old,value,privacy)
+  }
+  const profit=panel.querySelector('.profit'), percent=profit.querySelector('small'), newPercent=next.content.querySelector('.profit small')
+  if(percent?.textContent!==newPercent?.textContent){percent?.remove(); if(newPercent) profit.append(newPercent)}
+  for (const selector of ['.datebar .month','.plot','details','.operations']) {
+    const old = panel.querySelector(selector), fresh = next.content.querySelector(selector)
+    if(!old||!fresh)continue
+    if(selector==='details'){
+      const open=old.open
+      if(old.dataset.fresh===fresh.innerHTML)continue
+      old.replaceChildren(...fresh.childNodes);old.open=open;old.dataset.fresh=old.innerHTML
+      motion.setupDetails(panel)
+      continue
     }
+    if(old.isEqualNode(fresh))continue
+    const prior=old.querySelector('polyline')?.getAttribute('points')
+    if(selector==='.plot'&&privacy&&hiddenMoney&&old.children.length&&!motion.isReduced('list')){
+      const ghost=old.firstElementChild.cloneNode(true);ghost.querySelectorAll('input,output').forEach(el=>el.remove());ghost.removeAttribute('id');ghost.setAttribute('aria-hidden','true');ghost.classList.add('plot-fading');old.replaceChildren(ghost)
+      const a=motion.animate(ghost,[{opacity:1},{opacity:0}],160,0,undefined,'list');if(a)a.onfinish=()=>ghost.remove();else ghost.remove();continue
+    }
+    // Before the new list reaches the DOM, prepare the restored operation
+    // at its current exit height (or zero). Neighbours then expand in flow.
+    let restored=null,startHeight=0
+    if(selector==='.operations'&&restoreAction&&!motion.isReduced('list')){
+      const findRow=(root)=>[...root.querySelectorAll('.swipe-delete')].find(el=>el.dataset.do===restoreAction)?.closest('.swipe-row')
+      restored=findRow(fresh)
+      if(restored){
+        const outgoing=findRow(old)
+        if(outgoing?.classList.contains('swipe-removing'))startHeight=outgoing.getBoundingClientRect().height
+        restored.classList.add('swipe-restoring');restored.inert=true
+        restored.style.cssText='height:'+startHeight+'px;box-sizing:border-box;border-bottom-width:0'
+        restored.querySelector('.record').style.opacity='0'
+      }
+    }
+    old.replaceChildren(...fresh.childNodes)
+    if(restored){restoring=true;restoreFinanceRow(restored,panel,startHeight,savedScroll)}
+    if(selector==='.plot' && !privacy) motion.plot(old,prior)
+    else if(selector==='.plot' && !hiddenMoney) motion.refresh(old,0,0)
+    else if(!privacy && !(swipeComplete&&selector==='.operations')) motion.refresh(old)
   }
+  if(swipeComplete&&!restoring)panel.scrollTop=savedScroll
+  motion.bindSwipe(panel)
 }
+function restoreFinanceRow(row,panel,startHeight,savedScroll){
+  const record=row.querySelector('.record')
+  const target=record.getBoundingClientRect().height+1
+  const from=Math.min(startHeight,target)
+  row.style.height=from+'px';panel.scrollTop=savedScroll
+  const above=row.getBoundingClientRect().top<panel.getBoundingClientRect().top+8
+  const started=performance.now(),duration=190*(Number(window.theme?.motion?.('list')?.durationScale)||1)
+  let lastScroll=panel.scrollTop,autoAnchor=above
+  function tick(now){
+    if(!row.isConnected)return
+    if(Math.abs(panel.scrollTop-lastScroll)>3)autoAnchor=false
+    const elapsed=now-started,t=Math.min(1,elapsed/duration)
+    const height=from+(target-from)*(1-Math.pow(1-t,3))
+    row.style.height=height+'px'
+    if(autoAnchor)panel.scrollTop=savedScroll+height-from
+    lastScroll=panel.scrollTop
+    // Reveal only once geometry fits the entire row, never sliced glyphs.
+    record.style.opacity=String(Math.max(0,Math.min(1,(elapsed-duration)/95)))
+    if(elapsed<duration+95){requestAnimationFrame(tick);return}
+    row.removeAttribute('style');record.style.opacity='';row.inert=false
+    row.classList.remove('swipe-restoring')
+  }
+  requestAnimationFrame(tick)
+}
+
 function finance() {
   const [a, b] = bounds(day),
     [prev] = bounds(shift(a, -1)),
@@ -534,19 +783,19 @@ function finance() {
    .map(([k, v]) => `<button data-do="period:${k}" class="${k === period ? 'chosen' : ''}" aria-pressed="${k === period}">${v}</button>`)
    .join('')}</div>
  <div class="datebar">${iconBtn('left', 'Назад')}${button('picker', title, 'month')}${iconBtn('right', 'Вперёд')}</div>
- <div class="glass balance">Прибыль
- <div class="profit"><strong>${rub(profit)}</strong>${before && !hiddenMoney ? `<small class="${profit >= before ? 'in' : 'out'}">${profit >= before ? '↗' : '↘'} ${Math.abs(((profit - before) * 100) / before).toFixed(1).replace('.', ',')}%</small>` : ''}</div>
+ <div class="glass balance" data-net="${hiddenMoney ? 'zero' : profit < 0 ? 'loss' : profit > 0 ? 'profit' : 'zero'}"><div class="net-label">${hiddenMoney ? 'Итог' : profit < 0 ? 'Убыток' : profit > 0 ? 'Прибыль' : 'Итог'}</div>
+ <div class="profit"><strong class="money-roll" style="--money-size:${moneySize(profit)}px">${rub(profit)}</strong>${before && !hiddenMoney ? `<small class="${profit >= before ? 'in' : 'out'}">${icon(profit >= before ? 'trendUp' : 'trendDown')} ${Math.abs(((profit - before) * 100) / before).toFixed(1).replace('.', ',')}%</small>` : ''}</div>
  <div class="plot">${hiddenMoney ? '' : chart(a, b, items)}</div>
- <div class="pair"><span>Доходы<b>${rub(t.income)}</b></span><span>Расходы<b>${rub(t.expense)}</b></span></div></div>
+ <div class="pair"><span class="income-label">Доходы<b class="money-roll" style="--money-size:${moneySize(t.income,20)}px">${rub(t.income)}</b></span><span class="expense-label">Расходы<b class="money-roll" style="--money-size:${moneySize(t.expense,20)}px">${rub(t.expense)}</b></span></div></div>
  <div class="pair">${button('expense', '− Расход', 'secondary')}${button('income', '＋ Доход', 'secondary')}</div>
- <details><summary>Аналитика${outstanding ? " · ожидается " + rub(outstanding) : ""}</summary>
- <p>Прибыль за прошлый период · ${rub(before)}</p>
- <p>По способам оплаты, за вычетом расходов<br>${methods.filter(k => k !== 'sbp' || items.some(x => x.pay === k)).map(k => wallets[k] + ' · ' + rub(t[k])).join('<br>')}</p>
- <p>Визитов · ${visits.length}<br>Средняя стоимость · ${rub(visits.length ? Math.round(sum(visits, (x) => x.amount) / visits.length) : 0)}</p>
+ <details class="analytics"><summary class="${outstanding && formattedMoney(outstanding).length>14 ? 'long-summary' : ''}"><span class="analytics-title">Аналитика</span>${outstanding ? `<span class="analytics-outstanding">· ожидается ${rub(outstanding)}</span>` : ""}</summary>
+ <p><span class="metric-label">${before < 0 && !hiddenMoney ? 'Убыток' : 'Итог'} за прошлый период</span><b class="metric-value">${rub(before)}</b></p>
+ <h3>По способам оплаты, за вычетом расходов</h3>${methods.filter(k => k !== 'sbp' || items.some(x => x.pay === k)).map(k => `<p><span class="metric-label">${wallets[k]}</span><b class="metric-value">${rub(t[k])}</b></p>`).join('')}
+ <p><span class="metric-label">Визитов</span><b class="metric-value">${visits.length}</b></p><p><span class="metric-label">Средняя стоимость</span><b class="metric-value">${rub(visits.length ? Math.round(sum(visits, (x) => x.amount) / visits.length) : 0)}</b></p>
  <h3>Оплаты по услугам</h3>${
    [...groups]
      .sort((a, b) => b[1] - a[1])
-     .map(([k, v]) => `<p>${esc(k)} · ${rub(v)}</p>`)
+     .map(([k, v]) => `<p><span class="metric-label">${esc(k)}</span><b class="metric-value">${rub(v)}</b></p>`)
      .join('') || 'Нет оплат'
  }
  <h3>Ожидаются</h3>${rows(visits.filter((x) => paid(x) < x.amount), true)}</details>
@@ -636,16 +885,16 @@ function clientForm(id) {
     c ? 'Данные клиента' : 'Новый клиент',
     `<form>${field('Имя', 'name', c?.name, 'required maxlength="80"')}${field('Телефон', 'phone', c?.phone, 'type="tel"')}${field('Заметка', 'note', c?.note)}${submit}</form>${c && ![...db.items, ...(db.wait || [])].some((x) => x.client === id) ? button('removeClient:' + id, 'Удалить клиента', 'danger') : ''}`,
   )
-  sheet.querySelector('form').onsubmit = (e) => {
+  sheet.querySelector('form').onsubmit = async (e) => {
     e.preventDefault()
     const data = Object.fromEntries(new FormData(e.target))
     if (c && data.phone === displayPhone(c.phone)) data.phone = c.phone
     data.name = data.name.trim()
-    if (!data.name) return alert('Введите имя')
+    if (!data.name) return appAlert('Введите имя')
     if (data.phone !== c?.phone && !validPhone(e.target.elements.phone)) return
     const digits = phoneKey(data.phone)
     if (digits && db.clients.some(x => x.id !== id && phoneKey(x.phone) === digits)
-      && !confirm('Этот номер уже указан у другого клиента. Сохранить ещё одного клиента?')) return
+      && !await appConfirm('Этот номер уже указан у другого клиента. Сохранить ещё одного клиента?')) return
     const next = { ...data, id: id || crypto.randomUUID() }
     if (commit({ ...db, clients: [...db.clients.filter((c) => c.id !== id), next] })) render()
   }
@@ -661,7 +910,7 @@ function syncDate(event) {
   const field = event.target
   if (field.matches('.date-control input')) field.nextElementSibling.textContent = russianDate(field.value)
 }
-sheet.addEventListener('change', syncDate)
+sheet.addEventListener('change', e => { syncDate(e); if (e.target.matches('.clock-control input')) { const trigger=e.target.nextElementSibling;trigger.setAttribute('aria-label',trigger.dataset.clockLabel+', '+e.target.value);motion.rollTime(trigger.querySelector('.clock-visible'), e.target.value) } })
 sheet.addEventListener('input', syncDate)
 const durationField = (n) =>
   field('Минут', 'duration', n, 'type="number" inputmode="numeric" min="15" max="1440" required')
@@ -773,6 +1022,59 @@ function bindPhone(input) {
     write(value,Math.max(0,digitsOf(value).length-1))
   })
 }
+function bindMoneyFields(root) {
+  for (const input of root.querySelectorAll('input[name=amount],input[name=advance]')) {
+    if (input.dataset.moneyBound) continue
+    input.dataset.moneyBound = '1'
+    const clean = value => value.replace(/[ \u00a0\u202f]/g, '').replace('.', ',')
+    const group = value => {
+      const [whole, fraction] = value.split(',')
+      return whole.replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f') + (fraction === undefined ? '' : ',' + fraction)
+    }
+    function apply(value, index) {
+      input.value = group(value)
+      const text = input.value
+      let pos = 0, count = 0
+      while (pos < text.length && count < index) { if (!/\s/.test(text[pos])) count++; pos++ }
+      try { input.setSelectionRange(pos, pos) } catch {}
+      input.setCustomValidity('')
+      dirty = true
+    }
+    function edit(data, direction) {
+      const value = clean(input.value)
+      let a = clean(input.value.slice(0, input.selectionStart)).length
+      let b = clean(input.value.slice(0, input.selectionEnd)).length
+      if (a === b && direction < 0) a = Math.max(0, a - 1)
+      if (a === b && direction > 0) b = Math.min(value.length, b + 1)
+      let insert = clean(data || '')
+      let next = value.slice(0, a) + insert + value.slice(b)
+      let position = a + insert.length
+      if (next.startsWith(',')) { next = '0'+next; position++ }
+      if (!/^(?:\d{0,9})(?:,\d{0,2})?$/.test(next)) return false
+      apply(next, position)
+      return true
+    }
+    input.addEventListener('paste', e => {
+      if (!e.clipboardData) return
+      e.preventDefault()
+      edit(e.clipboardData.getData('text/plain').trim().replace(/\s*₽$/, ''), 0)
+    })
+    input.addEventListener('beforeinput', e => {
+      if (!e.cancelable || e.isComposing) return
+      if (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteContentForward') {
+        e.preventDefault(); edit('', e.inputType.endsWith('Backward') ? -1 : 1)
+      } else if (e.inputType === 'insertText' && e.data != null) {
+        e.preventDefault(); edit(e.data, 0)
+      }
+    })
+    input.addEventListener('input', e => {
+      if (e.isComposing) return
+      const raw = clean(input.value)
+      if (/^(?:\d{0,9})(?:,\d{0,2})?$/.test(raw)) apply(raw, clean(input.value.slice(0, input.selectionStart)).length)
+    })
+    input.value = group(clean(input.value))
+  }
+}
 function validPhone(input) {
   if (!input.value || nationalPhone(input.value)) return true
   input.setCustomValidity('Введите 10 цифр после +7 или очистите поле')
@@ -823,12 +1125,55 @@ function service(x) {
       pair(durationField(x?.duration || 60), priceField(x?.amount)),
     (d) => {
       const amount = amountOf(d.amount)
-      if (!amount || !d.title.trim()) return alert('Проверьте название и стоимость')
+      if (!amount || !d.title.trim()) return appAlert('Проверьте название и стоимость')
       storeRecord('services', { id: x?.id || id(), title: d.title.trim(), duration: +d.duration, amount })
     },
     removeButton('services', x),
   )
 }
+function clockField(label, name, value) {
+  return `<span class="clock-control"><input aria-label="${esc(label)}" name="${name}" type="time" value="${time(value)}" required lang="ru-RU" tabindex="-1" aria-hidden="true"><button type="button" class="clock-value" data-clock-label="${esc(label)}" aria-label="${esc(label)}, ${time(value)}"><span class="clock-visible" aria-hidden="true">${time(value)}</span></button></span>`
+}
+const timeDialog = document.querySelector('#time-picker')
+function openTimePicker(control) {
+  if(timeDialog.open || confirmation.open) return
+  const input = control.querySelector('input'), trigger=control.querySelector('button')
+  const [hour,minute]=input.value.split(':').map(Number)
+  const selected=[hour||0,minute||0]
+  const wheels=[24,60].map((n,i)=>`<div class="time-wheel-wrap"><b>${i?'Минуты':'Часы'}</b><div class="time-wheel" role="group" aria-label="${i?'Минуты':'Часы'}" data-wheel="${i}">${Array.from({length:n},(_,v)=>`<button type="button" data-number="${v}" aria-pressed="${selected[i]===v}" tabindex="${selected[i]===v?0:-1}">${pad(v)}</button>`).join('')}</div></div>`).join('')
+  timeDialog.innerHTML=`<h2 id="time-picker-title">Выберите время</h2><p class="time-picker-value">${pad(selected[0])}:${pad(selected[1])}</p><div class="pair time-wheel-pair">${wheels}</div><div class="pair"><button type="button" class="secondary" data-clock="cancel">Отменить</button><button type="button" class="primary" data-clock="save">Готово</button></div>`
+  const wheelElements=[...timeDialog.querySelectorAll('.time-wheel')]
+  const timers=[]
+  function update(i,v,scroll=false){
+    const wheel=wheelElements[i];v=Math.max(0,Math.min(wheel.children.length-1,v));selected[i]=v
+    for(const child of wheel.children){const active=Number(child.dataset.number)===v;child.setAttribute('aria-pressed',String(active));child.tabIndex=active?0:-1}
+    timeDialog.querySelector('.time-picker-value').textContent=pad(selected[0])+':'+pad(selected[1])
+    if(scroll)wheel.scrollTo({top:v*44,behavior:'instant'})
+  }
+  function finalize(save){
+    timers.forEach(clearTimeout);wheelElements.forEach(w=>{w.onscroll=w.onkeydown=null})
+    if(save){
+      wheelElements.forEach((wheel,i)=>update(i,Math.round(wheel.scrollTop/44)))
+      input.value=pad(selected[0])+':'+pad(selected[1]);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));dirty=true
+    }
+    timeDialog.oncancel=timeDialog.onclick=null;timeDialog.classList.add('finishing')
+    const done=()=>{timeDialog.close();timeDialog.classList.remove('finishing');trigger.focus({preventScroll:true})}
+    const distance=innerHeight-timeDialog.getBoundingClientRect().top+12
+    const fx=motion.animate(timeDialog,[{transform:'translateY(0)'},{transform:'translateY('+distance+'px)'}],145,0,undefined,'window')
+    if(fx)fx.onfinish=done;else done()
+  }
+  timeDialog.showModal()
+  wheelElements.forEach((wheel,i)=>{
+    update(i,selected[i],true)
+    wheel.onscroll=()=>{clearTimeout(timers[i]);timers[i]=setTimeout(()=>update(i,Math.round(wheel.scrollTop/44)),35)}
+    wheel.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();update(i,selected[i]+(e.key==='ArrowDown'?1:-1),true);wheel.children[selected[i]].focus({preventScroll:true})}}
+  })
+  timeDialog.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.clock){finalize(b.dataset.clock==='save');return}if(b.dataset.number!==undefined){const i=Number(b.parentElement.dataset.wheel);update(i,Number(b.dataset.number),true)}}
+  timeDialog.oncancel=e=>{e.preventDefault();finalize(false)}
+  wheelElements[0].children[selected[0]].focus({preventScroll:true})
+}
+sheet.addEventListener('click',e=>{const control=e.target.closest('.clock-value')?.closest('.clock-control');if(control){e.stopPropagation();openTimePicker(control)}})
+
 function hours() {
   simpleForm(
     'Рабочая неделя',
@@ -836,14 +1181,14 @@ function hours() {
       days
         .map((label, i) => {
           const [a, b] = db.hours?.[i] || [540, 1200]
-          return `<div class="hours"><label>${label}<input name="open${i}" type="checkbox" ${b ? 'checked' : ''}></label><input aria-label="Начало ${label}" type="time" required name="a${i}" value="${time(a)}"><input aria-label="Конец ${label}" type="time" required name="b${i}" value="${time(b % 1440)}"></div>`
+          return `<div class="hours"><label class="day-toggle">${label}<span class="check-control"><input name="open${i}" type="checkbox" ${b ? 'checked' : ''}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12L10 17L19 7"/></svg></span></label>${clockField('Начало ' + label, 'a' + i, a)}${clockField('Конец ' + label, 'b' + i, b % 1440)}</div>`
         })
         .join(''),
     (d) => {
       const hours = days.map((_, i) =>
         d['open' + i] ? [minutes(d['a' + i]), minutes(d['b' + i]) || 1440] : [0, 0],
       )
-      if (hours.some(([a, b]) => b && b <= a)) return alert('Конец смены должен быть позже начала')
+      if (hours.some(([a, b]) => b && b <= a)) return appAlert('Конец смены должен быть позже начала')
       if (commit({ ...db, hours })) render()
     },
   )
@@ -871,7 +1216,7 @@ function waiting(uid, x) {
       pair(dateField(x?.day || day), durationField(x?.duration || 60)) +
       noteField(x),
     (d) => {
-      if (!d.title.trim()) return alert('Укажите услугу')
+      if (!d.title.trim()) return appAlert('Укажите услугу')
       storeRecord('wait', { ...d, duration: +d.duration, id: x?.id || id() })
     },
     x ? button('convert:' + x.id, 'Подобрать время', 'secondary') + removeButton('wait', x) : '',
@@ -913,7 +1258,7 @@ function paymentForm(item, index) {
     paymentSelect('Способ', current?.pay) + dateField(current?.day || today()),
     (d) => {
       const amount = amountOf(d.amount)
-      if (!amount || amount > limit) return alert(hiddenMoney ? 'Проверьте сумму платежа' : 'Введите сумму больше нуля и не больше ' + rub(limit))
+      if (!amount || amount > limit) return appAlert(hiddenMoney ? 'Проверьте сумму платежа' : 'Введите сумму больше нуля и не больше ' + rub(limit))
       const next = list.slice()
       next[current ? index : list.length] = { ...d, pay: d.pay || current?.pay, amount }
       applyPayments(item, next)
@@ -1010,9 +1355,9 @@ function bindClientPicker(form, preset) {
     el.client.value = id || ''
     lookup.value = ''
     dirty = true
-    const finishMove = motion.track(form, ':scope > label, :scope > .pair, :scope > details, #slots')
+    // The client-picker changes form height in normal flow. Never FLIP
+    // independent fields over adjacent controls.
     update()
-    finishMove()
     if (adding) name.focus({preventScroll:true})
     else if (!id) lookup.focus({preventScroll:true})
     else motion.refresh(selected)
@@ -1067,7 +1412,7 @@ function itemForm(type, item, options = {}) {
     : ''
 
   const schedule = scheduled
-    ? pair(dateField(d), `<label class="start-time">Начало<input type="time" lang="ru" name="start" required value="${time(start)}"><span aria-hidden="true">${time(start)}</span></label>`) +
+    ? pair(dateField(d), `<label class="start-time">Начало${clockField('Начало', 'start', start)}</label>`) +
       '<div id="slots"></div>' +
       (visit ? pair(durationField(len), priceField(preset?.amount)) : durationField(len)) +
       '<div role="status" id="warning"></div>'
@@ -1108,7 +1453,9 @@ function itemForm(type, item, options = {}) {
   const f = sheet.querySelector('form'),
     el = f.elements
   function selectTime(chip, initial = false) {
-    f.querySelector('.start-time span').textContent = el.start.value || '––:––'
+    const clockButton=f.querySelector('.start-time .clock-value')
+    if(clockButton)clockButton.setAttribute('aria-label',clockButton.dataset.clockLabel+', '+(el.start.value||'––:––'))
+    motion.rollTime(f.querySelector('.start-time .clock-visible'), el.start.value || '––:––', initial)
     const old = f.querySelector('#slots .chosen')
     if (old !== chip) {
       old?.classList.remove('chosen')
@@ -1120,10 +1467,12 @@ function itemForm(type, item, options = {}) {
     const row = chip.parentElement
     const bounds = row.getBoundingClientRect()
     const rect = chip.getBoundingClientRect()
-    const dx = Math.min(0, rect.left - bounds.left - 4) + Math.max(0, rect.right - bounds.right + 4)
-    if (Math.abs(dx) > .5) row.scrollBy({
-      left: dx, behavior: initial || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-    })
+    if (rect.left < bounds.left - 1 || rect.right > bounds.right + 1) {
+      const index = [...row.children].indexOf(chip)
+      const group = Math.floor(index / 3) * 3
+      const selected = row.children[Math.min(group, Math.max(0, row.children.length - 3))]
+      row.scrollTo({ left: selected.offsetLeft - row.children[0].offsetLeft, behavior: initial || motion.isReduced('list') ? 'instant' : 'smooth' })
+    }
   }
   let slotKey
   function refresh(auto = false) {
@@ -1144,7 +1493,9 @@ function itemForm(type, item, options = {}) {
       const left = slots.querySelector('.chips')?.scrollLeft || 0
       slots.innerHTML = '<small>Свободное время</small><div class="chips">' +
         (times.map(k => button('picktime:' + k, time(k), '')).join('') || 'Нет подходящих окон') + '</div>'
-      slots.querySelector('.chips').scrollLeft = left
+      const chipRow = slots.querySelector('.chips')
+      chipRow.scrollLeft = left
+      motion.bindChips(chipRow)
       slotKey = key
     }
     selectTime(f.querySelector('[data-do="picktime:' + t + '"]'), initial)
@@ -1180,22 +1531,44 @@ function itemForm(type, item, options = {}) {
   if (visit) {
     bindClientPicker(f, preset)
     if (!item) {
+      // Only the inserted advance field changes height. Surrounding
+      // controls remain in document flow; no translated siblings can overlap.
+      const advance=f.querySelector('#advance')
+      let advanceMotion,initialized=false,advanceVisible
       el.pay.onchange = () => {
-        const finishMove = motion.track(f, ':scope > label, :scope > details, #slots')
-        f.querySelector('#advance').hidden = !el.pay.value
-        f.querySelector('.checkout summary').textContent = el.pay.value ? 'Оплата · ' + wallets[el.pay.value] : 'Оплата и статус'
-        finishMove()
+        const visible=!!el.pay.value
+        f.querySelector('.checkout summary').textContent = visible ? 'Оплата · ' + wallets[el.pay.value] : 'Оплата и статус'
+        if(!initialized||motion.isReduced('list')){
+          advanceMotion?.cancel();advanceMotion=null;advance.hidden=!visible
+          initialized=true;advanceVisible=visible;return
+        }
+        if(visible===advanceVisible)return
+        advanceVisible=visible
+        const height=advance.hidden?0:advance.getBoundingClientRect().height
+        const opacity=advance.hidden?0:Number(getComputedStyle(advance).opacity)
+        advanceMotion?.cancel()
+        advance.hidden=false
+        const natural=advance.getBoundingClientRect().height
+        advance.style.overflow='hidden'
+        const frames=visible?[{height:height+'px',opacity:0},{height:natural+'px',opacity:0,offset:.7},{height:natural+'px',opacity:1}]:
+          [{height:height+'px',opacity},{height:height+'px',opacity:0,offset:.35},{height:'0px',opacity:0}]
+        const effect=advance.animate(frames,{duration:200,easing:'linear',fill:'both'})
+        advanceMotion=effect
+        effect.onfinish=()=>{
+          if(advanceMotion!==effect)return
+          advance.hidden=!visible;advance.style.overflow='';advanceMotion=null;effect.cancel()
+        }
       }
       el.pay.onchange()
     }
   }
 
-  f.onsubmit = (e) => {
+  f.onsubmit = async (e) => {
     e.preventDefault()
     const data = Object.fromEntries(new FormData(f))
     const amount = block ? 0 : amountOf(data.amount)
-    if (!block && !amount) return alert('Укажите сумму больше нуля')
-    if (!data.title.trim()) return alert('Заполните название')
+    if (!block && !amount) return appAlert('Укажите сумму больше нуля')
+    if (!data.title.trim()) return appAlert('Заполните название')
     const entry = {
       id: item?.id || id(),
       type,
@@ -1213,15 +1586,15 @@ function itemForm(type, item, options = {}) {
       if (!entry.client) {
         if (f.querySelector('#newClient').hidden) {
           f.querySelector('#lookup').focus()
-          return alert('Выберите клиента или нажмите «Новый»')
+          return appAlert('Выберите клиента или нажмите «Новый»')
         }
-        if (!data.name.trim()) return alert('Введите имя')
+        if (!data.name.trim()) return appAlert('Введите имя')
         if (!validPhone(el.phone)) return
         const digits = phoneKey(data.phone)
         if (
           digits &&
           clients.some((c) => phoneKey(c.phone) === digits) &&
-          !confirm('Этот номер уже указан у другого клиента. Создать ещё одного клиента?')
+          !await appConfirm('Этот номер уже указан у другого клиента. Создать ещё одного клиента?')
         )
           return
         entry.client = id()
@@ -1232,32 +1605,38 @@ function itemForm(type, item, options = {}) {
         entry.pay = item.pay
       } else if (entry.pay) {
         const advance = data.advance ? amountOf(data.advance) : amount
-        if (!advance) return alert('Укажите сумму платежа')
+        if (!advance) return appAlert('Укажите сумму платежа')
         entry.payments = [{ day: today(), amount: advance, pay: entry.pay }]
       }
-      if (paid(entry) > amount) return alert('Стоимость меньше уже внесённой суммы')
+      if (paid(entry) > amount) return appAlert('Стоимость меньше уже внесённой суммы')
     }
+    let saveMessage='Сохранено',moveContext=null
     if (scheduled) {
       entry.start = minutes(data.start)
       entry.duration = +data.duration
+      const moving=!!item&&(entry.day!==item.day||entry.start!==item.start||entry.duration!==item.duration)
       const count = +data.step ? +data.count : 1
       if (!Number.isInteger(count) || count < (+data.step ? 2 : 1) || count > 52)
-        return alert('Укажите число записей от 2 до 52')
+        return appAlert('Укажите число записей от 2 до 52')
       let outside = false
       for (let i = 0; i < count; i++) {
         const x = i
           ? { ...entry, id: id(), day: shift(data.day, i * Number(data.step)), pay: '', payments: [] }
           : entry
         const error = conflict(x.day, x.start, x.duration, item?.id)
-        if (end(x) > 1440 || (active(x) && error)) return alert(pretty(x.day) + ' · ' + error)
+        if (end(x) > 1440 || (active(x) && error)) {
+          if(moving){f.querySelector('#warning').textContent=error||'Выберите время до полуночи';return}
+          return appAlert(pretty(x.day) + ' · ' + error)
+        }
         const [a, b] = work(x.day)
         if (x.start < a || end(x) > b) outside = true
         items.push(x)
       }
-      if (outside && active(entry) && !confirm('Есть запись вне рабочего времени. Сохранить?')) return
+      if (outside && active(entry) && !moving && !await appConfirm('Есть запись вне рабочего времени. Сохранить?')) return
+      if(moving){saveMessage=outside?'Запись перенесена вне смены':'Запись перенесена';moveContext={kind:'move',id:item.id,fromDay:item.day,toDay:entry.day}}
     } else items.push(entry)
     const wait = (db.wait || []).filter((x) => x.id !== options.wait)
-    if (!commit({ ...db, clients, items, wait })) return
+    if (!commit({ ...db, clients, items, wait },false,saveMessage,moveContext)) return
     day = entry.day
     if (scheduled) page = 'calendar'
     render(undefined, { id: entry.id, payment: !!entry.pay })
@@ -1312,6 +1691,8 @@ function reminder() {
 function more() {
   return `<section class="panel"><h1>Мой день</h1>
 
+ ${button('theme', 'Тема' + icon('right'))}
+ ${button('reminders', 'Напоминания' + icon('right'))}
  ${button('services', 'Услуги и цены' + icon('right'))}
  ${button('hours', 'Рабочая неделя' + icon('right'))}
  ${button('block', 'Добавить перерыв' + icon('right'))}
@@ -1322,14 +1703,14 @@ function more() {
  <p>${reminder() ? 'Сохраните копию. ' : ''}${localStorage.getItem(exportKey) ? 'Последний экспорт · ' + esc(russianDate(localStorage.getItem(exportKey))) : ''}</p><p>Записи только на этом устройстве. Перед сменой телефона сохраните копию в «Файлы».</p>
   ${button('export', 'Сохранить резервную копию', 'primary')}${button('import', 'Восстановить из файла', 'secondary')}<input hidden type="file" id="file" accept=".json,application/json">
   <details><summary>Подсказки и установка</summary><p>В сетке часов тяните за стрелки вверх и вниз в углу записи, чтобы перенести её.</p><p>В Safari нажмите «Поделиться» → «На экран Домой» → «Открыть как веб-приложение». Начните вести записи после запуска с иконки.</p></details>
-  <p id="offline">Проверяем доступ без интернета…</p></section>`
+  <p id="offline">Проверяем доступ без интернета…</p><p class="build-label">Версия Crystal 9</p>${updateAvailable ? button('refreshApp','Установить обновление','secondary') : ''}</section>`
 }
 
-function discard() {
-  return !dirty || confirm('Закрыть без сохранения?')
+async function discard() {
+  return !dirty || await appConfirm('Закрыть без сохранения?')
 }
-function closeForm() {
-  if (discard()) {
+async function closeForm() {
+  if (await discard()) {
     dirty = false
     motion.closeSheet()
   }
@@ -1337,12 +1718,13 @@ function closeForm() {
 sheet.addEventListener('input', (e) => {
   if (e.target.form && e.target.id !== 'lookup') dirty = true
 })
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
   const target = e.target.closest('[data-do]')
-  if (target?.closest('[inert]')) return
+  if (e.target.closest('.swipe-row') && (motion.consumedSwipe(e)||motion.swipeBusy())) return
+  if (target?.closest('[inert]') || (performance.now() < ignoreGridClick && e.target.closest('.timeline'))) return
   if (!target) {
     const grid = e.target.closest('.timeline')
-    if (grid) {
+    if (grid && !pinching && !dragging && performance.now() >= ignoreGridClick) {
       const slot = Math.max(
         0,
         Math.min(1425, Math.floor((e.clientY - grid.getBoundingClientRect().top) / scale / 15) * 15),
@@ -1356,11 +1738,17 @@ document.addEventListener('click', (e) => {
   const item = find('items', uid)
   if (
     sheet.open &&
-    ['quick', 'duplicate', 'delete', 'convert', 'unpay', 'message'].includes(action) &&
-    !discard()
+    ['quick', 'duplicate', 'delete', 'deletepayment', 'convert', 'unpay', 'message'].includes(action) &&
+    !await discard()
   )
     return
   switch (action) {
+    case 'zoomout':
+    case 'zoomin': {
+      const grid=app.querySelector('.timeline'), scroll=grid?.closest('.scroller')
+      if(scroll){changeScale(scale*(action==='zoomin'?1.25:.8),scroll.getBoundingClientRect().top+scroll.clientHeight*.5,grid,scroll);localStorage.setItem(storageKey+'scale',scale)}
+      return
+    }
     case 'layout':
       timeline = !timeline
       positions.clear()
@@ -1368,14 +1756,47 @@ document.addEventListener('click', (e) => {
       break
     case 'move':
       return itemForm(item.type, item)
-    case 'privacy':
+    case 'privacy': {
       hiddenMoney = !hiddenMoney
       localStorage.setItem(storageKey + 'hide', hiddenMoney ? '1' : '0')
-      break
-    case 'undo':
-      if (!undoData || !commit(undoData, true)) return
-      positions.clear()
-      break
+      if (page === 'money' && !sheet.open) { updateFinance(true); return }
+      if(page==='calendar'&&!sheet.open){
+        motion.blinkEye(app.querySelector('.privacy-eye'),hiddenMoney)
+        const fresh=document.createElement('template');fresh.innerHTML=calendar()
+        const oldMoney=app.querySelector('.stats-money'), nextMoney=fresh.content.querySelector('.stats-money')
+        if(oldMoney&&nextMoney)motion.rollMoney(oldMoney,nextMoney.textContent,true)
+        const source=fresh.content.querySelectorAll('.schedule [data-do^="edit:"]'),targetEvents=app.querySelectorAll('.schedule [data-do^="edit:"]')
+        source.forEach((v,i)=>{const target=targetEvents[i];if(!target)return;for(const selector of ['.price','.status','small']){const a=target.querySelector(selector),b=v.querySelector(selector);if(a&&b&&a.textContent!==b.textContent){if(selector==='small'&&a.querySelector('.price'))continue;a.textContent=b.textContent}}})
+        return
+      }
+      const scroll = app.querySelector('.scroller,.panel')?.scrollTop
+      render(scroll)
+      motion.blinkEye(app.querySelector('.privacy-eye'), hiddenMoney)
+      return
+    }
+    case 'undo': {
+      if(!undoData)return
+      const context=undoContext
+      const scroll=app.querySelector('.scroller,.panel'),pos=scroll?.scrollTop
+      const sameDayMove=context?.kind==='move'&&page==='calendar'&&timeline&&context.fromDay===day&&context.toDay===day
+      const prior=sameDayMove?app.querySelector('[data-do="edit:'+context.id+'"]')?.closest('.bar')?.getBoundingClientRect():null
+      if(!commit(undoData,true))return
+      if(page==='money'&&context?.kind==='swipe'){
+        updateFinance(false,true,context.action)
+        return
+      }
+      // Preserve current viewport, including its position relative to the
+      // now line. Cross-date undo changes data without navigating elsewhere.
+      render(pos)
+      if(prior){
+        const landed=app.querySelector('[data-do="edit:'+context.id+'"]')?.closest('.bar')
+        if(landed){
+          const delta=prior.top-landed.getBoundingClientRect().top
+          animateCalendarUndo(landed,delta)
+        }
+      }
+      return
+    }
     case 'now':
     case 'today':
       day = today()
@@ -1389,6 +1810,13 @@ document.addEventListener('click', (e) => {
       })
     case 'choose':
       return itemForm('visit', null, { day: uid, slot: +value, len: +len })
+    case 'refreshApp':
+      if(!dirty||await appConfirm('Обновить приложение? Несохранённые изменения будут потеряны.', 'Обновить')) location.reload()
+      return
+    case 'theme':
+      return theme.open()
+    case 'reminders':
+      return reminders.open(show, () => db.items)
     case 'services':
       return services()
     case 'service':
@@ -1423,8 +1851,13 @@ document.addEventListener('click', (e) => {
     }
     case 'quick':
       return payment(item)
+    case 'deletepayment': {
+      const index = Number(value), list = payments(item)
+      if (list[index] && await appConfirm('Удалить выбранный платёж?', 'Удалить', true)) applyPayments(item, list.filter((_,i)=>i!==index))
+      return
+    }
     case 'unpay':
-      if (confirm(hiddenMoney ? 'Отменить последний платёж?' : 'Отменить последний платёж на ' + rub(payments(item).at(-1).amount) + '?')) applyPayments(item, payments(item).slice(0, -1))
+      if (await appConfirm(hiddenMoney ? 'Отменить последний платёж?' : 'Отменить последний платёж на ' + rub(payments(item).at(-1).amount) + '?')) applyPayments(item, payments(item).slice(0, -1))
       return
     case 'repeat':
       return itemForm('visit', null, { client: uid, preset: lastVisit(uid) })
@@ -1459,10 +1892,10 @@ document.addEventListener('click', (e) => {
       const key = action === 'delete' ? uid : 'clients'
       const record = find(key, value)
       if (
-        !confirm(
+        !await appConfirm(
           key === 'items' && record?.type === 'visit' && paid(record)
             ? 'Удалить визит и все связанные с ним платежи?'
-            : 'Удалить запись?',
+            : 'Удалить запись?', 'Удалить', true
         ) ||
         !commit({ ...db, [key]: db[key].filter((x) => x.id !== (value || uid)) })
       )
@@ -1573,7 +2006,7 @@ function backup() {
     backupData = latest === null ? db : JSON.parse(latest)
     if (!validBackup(backupData)) throw Error()
   } catch {
-    return alert('Не удалось прочитать данные. Обновите страницу перед экспортом.')
+    return appAlert('Не удалось прочитать данные. Обновите страницу перед экспортом.')
   }
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(backupData)], { type: 'application/json' }))
@@ -1667,7 +2100,7 @@ document.addEventListener('change', async (e) => {
     const data = JSON.parse(await file.text())
     if (!validBackup(data)) throw Error()
     if (
-      confirm(
+      await appConfirm(
         `Заменить текущие данные копией? Клиентов: ${data.clients.length}, записей и операций: ${data.items.length}.`,
       ) &&
       commit(data)
@@ -1676,7 +2109,7 @@ document.addEventListener('change', async (e) => {
       toast('Данные восстановлены', true)
     }
   } catch {
-    alert('Не удалось прочитать резервную копию')
+    appAlert('Не удалось прочитать резервную копию')
   }
 })
 let swipe
@@ -1691,7 +2124,7 @@ app.addEventListener(
 app.addEventListener(
   'touchend',
   (event) => {
-    if (!swipe || dragging) return
+    if (!swipe || dragging || pinching || performance.now()<ignoreGridClick) return
     const touch = event.changedTouches[0]
     const dx = touch.clientX - swipe.start.clientX
     const dy = touch.clientY - swipe.start.clientY
@@ -1704,12 +2137,39 @@ app.addEventListener(
   },
   { passive: true },
 )
-if ('serviceWorker' in navigator)
-  navigator.serviceWorker.register('./sw.js').catch(() => toast('Офлайн-режим недоступен'))
+let updateAvailable=false, updateRegistration, lastUpdateCheck=0
+function announceUpdate(version){
+  if(!version || version===BUILD_VERSION)return
+  updateAvailable=true
+  if(!sheet.open&&!confirmation.open&&!timeDialog.open&&!dragging&&!pinching){
+    notice.textContent='Доступно обновление приложения '
+    notice.insertAdjacentHTML('beforeend',button('refreshApp','Обновить','undo'))
+    clearTimeout(toastTimer)
+  }
+}
+function inspectVersion(){
+  const worker=navigator.serviceWorker?.controller
+  if(!worker)return
+  const port=new MessageChannel()
+  const timeout=setTimeout(()=>port.port1.close(),1200)
+  port.port1.onmessage=e=>{clearTimeout(timeout);port.port1.close();if(e.data?.type==='MY_DAY_VERSION')announceUpdate(e.data.version)}
+  try { worker.postMessage({type:'MY_DAY_VERSION'},[port.port2]) } catch { clearTimeout(timeout);port.port1.close() }
+}
+function checkUpdate(){
+  if(!updateRegistration || Date.now()-lastUpdateCheck<300000)return
+  lastUpdateCheck=Date.now();updateRegistration.update().catch(()=>{})
+}
+if ('serviceWorker' in navigator){
+  navigator.serviceWorker.addEventListener('controllerchange',inspectVersion)
+  navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='MY_DAY_VERSION')announceUpdate(e.data.version)})
+  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{updateRegistration=reg;inspectVersion();checkUpdate()}).catch(()=>toast('Офлайн-режим недоступен'))
+}
 
 let lastDay = today()
 function tick() {
-  if (dragging || sheet.open) return
+  if (dragging || pinching || sheet.open || confirmation.open || timeDialog.open) return
+  if(updateAvailable&&!notice.textContent)announceUpdate('new')
+  checkUpdate()
   if (lastDay !== today()) {
     if (day === lastDay) day = today()
     lastDay = today()
@@ -1717,10 +2177,12 @@ function tick() {
   }
   if (page !== 'calendar') return
   const line = app.querySelector('.now time')
-  if (line && line.textContent !== time(now())) render(app.querySelector('.scroller').scrollTop)
+  if (line && line.textContent !== time(now())) { if(timeline){line.textContent=time(now());layoutTimeline(app.querySelector('.timeline'))}else render(app.querySelector('.scroller').scrollTop) }
 }
 setInterval(tick, 30000)
 window.addEventListener('pageshow', tick)
 sheet.addEventListener('close', tick)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick() })
 render()
+window.theme?.mount()
+reminders.refresh(db.items)

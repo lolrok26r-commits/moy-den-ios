@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="app-version" content="crystal-9" />
     <meta name="theme-color" content="#f7f7fc" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Мой день</title>
@@ -12,12 +13,18 @@
     <link rel="stylesheet" href="forms.css" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="motion.css" />
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="notify.css" />
+    <script defer src="theme.js"></script>
+    <script defer src="notify.js"></script>
     <script defer src="motion.js"></script>
     <script defer src="app.js"></script>
   </head>
   <body>
     <div id="app"></div>
     <dialog id="sheet"></dialog>
+    <dialog id="time-picker" aria-labelledby="time-picker-title"></dialog>
+    <dialog id="confirmation" aria-labelledby="confirm-title" aria-describedby="confirm-message"></dialog>
     <div id="notice" role="status"></div>
   </body>
 </html>
