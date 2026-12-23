@@ -1,37 +1,35 @@
 importScripts('./notify-sw.js')
 const prefix = 'atelier-' + self.registration.scope
-const version = 'crystal-9.13.1'
+const version = 'crystal-10.1.2'
 const cacheName = prefix + version
 const assets = [
   './',
   './index.html',
-  './style.css',
-  './forms.css',
-  './motion.css',
-  './motion.js',
-  './theme.js',
-  './theme.css',
-  './notify.js',
-  './notify.css',
   './notify-sw.js',
   './sun180.png',
   './sun192.png',
   './sun512.png',
-  './pearl.webp',
-  './wallpaper-glass.webp',
-  './wallpaper-liquid.webp',
-  './wallpaper-minimal.webp',
-  './wallpaper-cute.webp',
-  './app.js',
   './manifest.webmanifest',
 ]
 self.addEventListener('install', (event) =>
-  event.waitUntil(
-    caches
-      .open(cacheName)
-      .then((cache) => cache.addAll(assets.map((url) => new Request(url, { cache: 'reload' }))))
-      .then(() => self.skipWaiting()),
-  ),
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName)
+    try {
+      await cache.addAll(assets.map((url) => new Request(url, { cache: 'reload' })))
+      // Pages edge caches can briefly disagree during deployment; never let
+      // a new worker activate while its HTML shell is from the old release.
+      const marker = '<meta name="app-version" content="' + version + '"'
+      for (const path of ['./', './index.html']) {
+        const response = await cache.match(path)
+        if (!response || !(await response.text()).includes(marker))
+          throw new Error('Application shell not yet updated')
+      }
+    } catch (error) {
+      await caches.delete(cacheName)
+      throw error
+    }
+    await self.skipWaiting()
+  })()),
 )
 self.addEventListener('activate', (event) =>
   event.waitUntil(
