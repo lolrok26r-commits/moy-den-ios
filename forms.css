@@ -286,3 +286,10 @@ button:disabled { opacity: .52; cursor: default; }
 #sheet .booking .phone-control > span { border: 0; }
 #sheet .booking label:has(.phone-control) { flex-wrap: wrap; }
 #sheet .booking .phone-control { width: min(100%, max(64%, 18ch + 14px)); font: 1rem ui-monospace, Menlo, Consolas, monospace; }
+
+/* Invalid paste/autofill retains the previous number and explains why. */
+#sheet .phone-format-error { display:block; color:var(--accent); font-size:13px; line-height:1.4; margin:4px 0 0; overflow-wrap:anywhere; text-align:left; }
+#sheet .phone-format-error[hidden] { display:none; }
+#sheet .booking label:has(.phone-control) .phone-format-error { flex-basis:100%; width:100%; }
+
+#sheet .booking label:has(.phone-format-error:not([hidden])) { padding-bottom:8px; }

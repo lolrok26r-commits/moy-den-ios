@@ -2,6 +2,20 @@
   from { opacity: 0; translate: 0 9px; }
   to { opacity: 1; translate: 0 0; }
 }
+/* Notice text always has its opaque own background while visible. */
+@keyframes notice-in {
+  from { opacity:1; translate:0 8px; }
+  to { opacity:1; translate:0 0; }
+}
+@keyframes notice-out {
+  0% { opacity:1; color:white; translate:0 0; }
+  55% { opacity:1; color:transparent; translate:0 2px; }
+  100% { opacity:0; color:transparent; translate:0 8px; }
+}
+@keyframes notice-action-out {
+  0% { opacity:1; }
+  52%,100% { opacity:0; }
+}
 @keyframes sheet-in {
   from { transform: translateY(52px); }
   to { transform: translateY(0); }
@@ -19,7 +33,7 @@
   }
 
   button { transition: opacity 125ms, color 125ms, background-color 125ms, box-shadow 125ms; }
-  button:is(:active, .pressed):enabled { opacity: .84; }
+
   .segment::before { transition: transform 200ms var(--settle); }
 
   input, textarea, select {
@@ -31,9 +45,9 @@
     box-shadow: 0 0 0 3px #f1925129;
   }
 
-  #sheet[open] { animation: sheet-in 220ms var(--settle); }
+  #sheet[open] { animation: sheet-in 340ms var(--settle); }
   #sheet[open]::backdrop {
-    animation: shade-in 220ms ease-out;
+    animation: shade-in 340ms ease-out;
   }
   body:has(#sheet.leaving)::before {
     content: '';
@@ -42,14 +56,14 @@
     z-index: 21;
     pointer-events: none;
     opacity: var(--exit-shade, 1);
-    animation: shade-in 175ms ease-in reverse forwards;
+    animation: shade-in calc(280ms * var(--theme-motion-window-scale,1)) ease-in reverse forwards;
   }
-  #notice:not(:empty) { animation: appear-up 180ms var(--settle); }
+  #notice:not(:empty):not(.notice-closing) { animation: notice-in calc(160ms * var(--theme-motion-list-scale,1)) var(--settle); }
+  #notice.notice-closing { animation: notice-out var(--notice-exit-duration,150ms) linear both; }
+  #notice.notice-closing button { animation: notice-action-out var(--notice-exit-duration,150ms) linear both; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  button.pressed:enabled { opacity: .8; }
-}
+
 
 /* Keep the query under the thumb while only results scroll. */
 .searching > input[type=search] {
@@ -83,7 +97,7 @@
   body:has(#sheet.add-menu[open]) .tabs .plus svg { rotate: 45deg; }
   .tabs button { transition-property: scale, opacity, color, background-color, box-shadow; }
   .segment::before { transition-duration: 250ms; }
-  .row.pressed { background-color: #a741150b; }
+
 }
 
 /* Crystal 9 — stable, app-owned interactions */
@@ -156,9 +170,10 @@ details[open]:not(.folding)>summary::before { transform:rotate(90deg); }
 .swipe-row .record > * { min-width:0; }
 .swipe-row .record small { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .swipe-row .record b { white-space:nowrap; overflow:hidden; }
-.swipe-row .record.swipe-tight { grid-template-columns:minmax(0,1fr); }
-.swipe-row .record.swipe-tight b { visibility:hidden; position:absolute; }
-.swipe-row .record.stacked.swipe-tight b { position:static; white-space:nowrap; }
+/* Keep the amount's original grid track while fading it out. Switching
+   columns at the tight threshold makes a truncated title re-expand while
+   the visible record is still shrinking. Visibility does not affect layout. */
+.swipe-row .record.swipe-tight b { visibility:hidden; }
 .swipe-action { position:absolute; top:0; bottom:0; width:var(--swipe-x,0px); overflow:hidden; opacity:0; z-index:0; }
 .swipe-action svg { display:none; }
 .swipe-access svg { flex:none; width:23px; height:23px; stroke-width:2; opacity:var(--swipe-icon-opacity,0); transform:translateX(var(--swipe-icon-shift,0px)); }
@@ -176,12 +191,24 @@ details[open]:not(.folding)>summary::before { transform:rotate(90deg); }
 .swipe-row .record.pressed { opacity:1; background:var(--theme-surface,var(--paper)); }
 /* Stable physical timeline; backdrop, fixed navigation, data remain untouched. */
 .timeline { touch-action:pan-y; overflow-anchor:none; }
-.zoom-tools { display:flex; justify-content:flex-end; align-items:center; gap:8px; margin:-2px 0 2px; color:var(--muted); font-size:12px; }
-.zoom-tools .zoom-button { color:var(--accent); min-width:36px; min-height:34px; font-size:20px; border-radius:15px; border:1px solid var(--line); }
-.timeline[data-scale] .bar.zoom-compact .event { padding-block:2px; gap:0; }
-.timeline .bar.zoom-compact .event small { opacity:0; }
-.timeline .bar.zoom-compact .drag { min-height:24px; height:24px; }
-.timeline .bar.zoom-compact .event b { font-size:12px; }
+.timeline:focus-visible { outline:1px solid var(--accent); outline-offset:-2px; }
+/* Dense records stay proportionate and tappable. No separate tinted
+   handle blocks or separator: the original arrow remains when it fits. */
+.timeline[data-scale] .bar .event { min-height:0; height:100%; }
+.timeline[data-scale] .bar .event b { line-height:20px; }
+.timeline[data-scale] .bar .event small { line-height:16px; white-space:nowrap; text-overflow:ellipsis; }
+.timeline[data-scale] .bar.zoom-dense .event { padding:6px 8px; gap:3px; }
+.timeline[data-scale] .bar.zoom-compact .event { display:flex; align-items:center; align-self:stretch; padding:0 8px; gap:0; }
+.timeline[data-scale] .bar.zoom-compact .event small { display:none; }
+.timeline[data-scale] .bar.zoom-compact .event b { font-size:12px; line-height:17px; min-width:0; max-width:100%; }
+.timeline[data-scale] .bar.zoom-dense .drag { display:grid; place-items:center; flex:0 0 44px; height:100%; min-height:0; align-self:stretch; padding:0; }
+.timeline[data-scale] .bar.zoom-dense .drag svg { width:18px; height:18px; max-height:calc(100% - 2px); }
+.timeline[data-scale] .bar.zoom-dense:not(.zoom-compact) .drag { height:44px; align-self:start; }
+.timeline[data-scale] .bar.zoom-dense:not(.zoom-compact) .drag svg { width:20px; height:20px; }
+.timeline[data-scale] .bar.zoom-tiny .drag,.timeline[data-scale] .bar.zoom-micro .event b { display:none; }
+.timeline[data-scale] .bar.zoom-micro:not(.zoom-tiny) .drag svg { width:14px; height:14px; max-height:calc(100% - 2px); stroke-width:2.2; }
+.timeline[data-scale] .bar.zoom-micro .event { padding:0; }
+.timeline[data-scale] .bar.zoom-micro .event:focus-visible { outline:1.5px solid var(--accent); outline-offset:0; }
 .timeline .bar.lift { scale:1.025; z-index:6; }
 .timeline .drag-ghost { pointer-events:none; background:none; opacity:0; box-shadow:none; border:1.5px dashed var(--accent); z-index:2; }
 .timeline .drag-ghost.shown { opacity:.55; }
@@ -231,8 +258,9 @@ details[open]:not(.folding)>summary::before { transform:rotate(90deg); }
 .disclosure-body:not(.animating) { overflow:visible; }
 #confirmation,#time-picker { background:var(--theme-surface,#f8f6f5); }
 @media (prefers-reduced-motion:no-preference) {
-  #sheet[open] { animation-duration:calc(220ms * var(--theme-motion-window-scale,1)); animation-timing-function:var(--theme-motion-window-ease,var(--settle)); }
-  #sheet[open]::backdrop,#confirmation[open]::backdrop { animation-duration:calc(220ms * var(--theme-motion-window-scale,1)); }
+  #sheet[open] { animation-duration:calc(340ms * var(--theme-motion-window-scale,1)); animation-timing-function:var(--theme-motion-window-ease,var(--settle)); }
+  #sheet[open]::backdrop { animation-duration:calc(340ms * var(--theme-motion-window-scale,1)); }
+  #confirmation[open]::backdrop { animation-duration:calc(220ms * var(--theme-motion-window-scale,1)); }
   #confirmation[open],#time-picker[open] { animation-duration:calc(220ms * var(--theme-motion-window-scale,1)); animation-timing-function:var(--theme-motion-window-ease,var(--settle)); }
   summary::before { transition-duration:calc(240ms * var(--theme-motion-icon-scale,1)); transition-timing-function:var(--theme-motion-icon-ease,var(--settle)); }
   .check-control svg path { transition-duration:calc(235ms * var(--theme-motion-icon-scale,1)); transition-timing-function:var(--theme-motion-icon-ease,ease-out); }
@@ -262,3 +290,26 @@ details[open]:not(.folding)>summary::before { transform:rotate(90deg); }
    the end of row restoration caused a one-frame viewport jump. */
 .panel:has(.operations) { overflow-anchor:none; }
 .timeline .bar .event b,#app .stats button { font-variant-numeric:tabular-nums; }
+
+/* Crystal 9.2: motion only. Resting colors and geometry are untouched. */
+#app .privacy-eye.row > svg { flex:none; }
+#app .privacy-eye .privacy-label { flex:1; text-align:left; }
+#app .privacy-eye.row:is(:active,.pressed)>svg {translate:0 0}
+#sheet.reentering[open] { animation:none!important; }
+@keyframes reentry-shade { from {opacity:var(--entry-shade, 0)} to {opacity:1} }
+@media(prefers-reduced-motion:no-preference) { #sheet.reentering[open]::backdrop { animation:reentry-shade calc(220ms * var(--theme-motion-window-scale,1)) ease-out; } }
+body:has(#sheet[open],#theme-dialog[open]) #app .more-chevron.more-opening > svg { rotate:90deg; translate:0 0; }
+@media (prefers-reduced-motion:no-preference) {
+  #app .more-chevron > svg { transform-origin:center; transition:rotate calc(240ms * var(--theme-motion-icon-scale,1)) var(--theme-motion-icon-ease,var(--settle)),translate 140ms var(--settle); }
+}
+html[data-theme-motion-icon=instant] #app .more-chevron > svg { transition:none!important; }
+
+/* Once a sheet is replaced, suppress only its old entrance animation. The backdrop, intrinsic geometry and controls remain unchanged. */
+#sheet.size-anchored[open] {animation:none!important;}
+
+#sheet.leaving {height:var(--leaving-height,auto);}
+
+/* Disclosure rows are controls, not selectable text. Suppress the native
+   mobile tap flash while leaving keyboard focus and chevron motion intact. */
+details > summary { -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+details > summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }

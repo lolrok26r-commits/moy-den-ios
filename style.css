@@ -656,6 +656,7 @@ button.secondary {
 #notice button {
   pointer-events: auto;
 }
+#notice.notice-closing, #notice.notice-closing button { pointer-events: none; }
 
 .timeline {
   position: relative;
@@ -729,9 +730,15 @@ button.secondary {
 }
 .timeline .now time {
   font-size: 13px;
-  width: 46px;
+  width: max-content;
+  min-width: 46px;
+  padding-inline-start: 0;
+  padding-inline-end: 10px;
   background: #fff9;
 }
+/* The compact axis marker fits entirely before the event card edge,
+   including while the current time falls inside an appointment. */
+.timeline .now i:before {width:7px;height:7px;top:-3px;}
 .booking select {
   appearance: none;
   -webkit-appearance: none;
@@ -951,7 +958,7 @@ input[type=search] { appearance: none; }
 @media (prefers-reduced-motion: no-preference) {
   .tabs::before { transition: transform 290ms var(--settle), width 250ms var(--settle); }
 
-  body:has(#sheet.leaving) #notice:not(:empty) { animation-delay: 120ms; animation-fill-mode: backwards; }
+
 }
 
 #sheet.keyboard:not(.searching) .sheethead { box-shadow: 0 5px 3px #fcfbfd; }
@@ -1078,13 +1085,21 @@ header .month { text-align: left; }
 .stats button { padding-inline: 3px; }
 
 #sheet .payment-methods {
-  grid-template-columns: repeat(2, minmax(0,1fr));
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0,1fr));
+  gap: 6px;
 }
 #sheet .payment-methods button.primary {
   padding-inline: 3px;
-  font-size: clamp(15px, 1rem, 17px);
+  font-size: clamp(13px, .9rem, 16px);
+  overflow-wrap: normal;
 }
+#sheet .split-payment[hidden] { display: none !important; }
+#sheet .split-payment { display: grid; gap: 7px; }
+#sheet .split-payment > .pair { padding-top: 6px; }
+#sheet .split-payment label { min-width: 0; }
+#sheet .split-payment input { font-variant-numeric: tabular-nums; }
+#sheet .split-hint { font-size: 12px; line-height: 1.4; color: var(--muted); padding-bottom: 4px; }
+#sheet .split-hint.invalid { color: var(--ink); font-weight: 550; }
 
 #sheet input[name=phone] { padding-inline: 5px; font-variant-numeric: tabular-nums; }
 
@@ -1108,3 +1123,540 @@ header .month { text-align: left; }
 }
 
 header .month { line-height: 1.15; min-height: max(44px, 2.3em); }
+
+/* Client workflows share the ordinary list/field visual language. */
+.client-panel .client-filter-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 2px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.client-panel #client-mode {
+  width: min(68%, 240px);
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 12px;
+  text-align: left;
+  font-size: 16px;
+}
+#app #client-list .person > span { min-width: 0; flex: 1 1 auto; }
+#app #client-list .person > svg { flex: 0 0 22px; }
+#app #client-list .person small { text-overflow: ellipsis; overflow: hidden; }
+#app #client-list .client-list-detail { color: var(--accent); }
+#sheet .client-contact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 8px;
+  min-height: 30px;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+#sheet .client-contact a { min-width: 0; }
+#sheet .client-contact button.text-action { width: auto; min-height: 44px; }
+#sheet .client-profile-note { overflow-wrap: anywhere; white-space: pre-wrap; }
+#sheet .client-profile-overview { margin: 8px 0 16px; }
+#sheet .client-profile-overview .client-visit > span {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+#sheet .client-visit > svg { flex: 0 0 22px; }
+#sheet .client-visit small:first-child { margin: 0 0 3px; }
+#sheet .client-visit-title { overflow-wrap: anywhere; }
+#sheet .client-empty-next, #sheet .client-visit-count, #sheet .client-copy-help {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+#sheet .client-profile-overview > button.text-action { min-height: 44px; }
+#sheet .client-metrics {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+}
+#sheet .client-metrics > span { display: grid; gap: 6px; min-width: 0; align-content: start; }
+#sheet .client-metrics small { font-size: 13px; line-height: 1.35; color: var(--muted); }
+#sheet .client-metrics b { font-size: 17px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#sheet .client-duplicate[hidden] { display: none!important; }
+#sheet .client-duplicate:not([hidden]) {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 8px 12px;
+  margin: 7px 0 11px;
+}
+#sheet .client-duplicate > small { display: block; font-size: 13px; color: var(--muted); line-height: 1.4; }
+#sheet .client-duplicate .row { min-height: 44px; padding: 7px 0; font-size: 15px; }
+#sheet .client-duplicate .row:last-child { border-bottom: 0; }
+#sheet .client-duplicate .row > span { min-width: 0; overflow-wrap: anywhere; }
+#sheet .client-duplicate .row > svg { flex: 0 0 22px; }
+
+/* Scheduling productivity sheets use the existing Crystal 9.1 typography and palette. */
+.schedule-week-nav {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;align-items:center;margin:0 0 4px;}
+.schedule-week-nav .month {text-align:center;display:grid;place-items:center;min-width:0;min-height:44px;margin:0;white-space:normal;line-height:1.3;font-size:16px;}
+.schedule-week-nav .icon {width:44px;height:44px;min-width:44px;}
+.schedule-week-summary {display:grid;gap:4px;padding:6px 0 12px;border-bottom:1px solid var(--line);}
+.schedule-week-summary b {font-size:20px;color:var(--ink);}
+.schedule-week-summary span {color:var(--muted);font-size:14px;line-height:1.4;}
+.schedule-week-row > span,.schedule-wait-name > span,.schedule-wait-match > span {min-width:0;flex:1;}
+.schedule-week-row > svg,.schedule-wait-name > svg,.schedule-wait-match > svg {flex:none;}
+.schedule-week-row b {font-weight:600;}
+.schedule-week-row small,.schedule-wait-name small,.schedule-wait-match small {white-space:normal;overflow-wrap:anywhere;}
+.schedule-wait-entry {border-bottom:1px solid var(--line);padding:5px 0 8px;}
+.schedule-wait-entry .schedule-wait-name {border:0;padding-bottom:7px;}
+.schedule-wait-entry .schedule-wait-match {border:0;padding:8px 12px;border-radius:14px;background:#a7411509;color:var(--accent);font-size:14px;}
+.schedule-match-day {margin:10px 0 15px;}
+.schedule-match-day h3 {margin-bottom:8px;font-size:16px;}
+.schedule-match-times {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;}
+.schedule-match-times button {min-height:44px;padding:8px 4px;font-size:13px;white-space:normal;overflow-wrap:normal;}
+
+
+/* Finance operations controls use the existing C9 form and button styles. */
+.finance-actions { gap: 8px; }
+.finance-actions button.secondary { min-height: 44px; padding: 8px 6px; font-size: 15px; }
+.finance-filter-meta { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:4px 0 0; min-height:24px; }
+.finance-filter-meta > div { min-width:0; }
+.finance-filter-meta small { display:block; font-size:12px; line-height:1.4; color:var(--muted); overflow-wrap:anywhere; }
+.finance-filter-meta .text-action { min-height:44px; flex:none; padding:6px 2px; }
+.finance-filter-form, .finance-report { display:grid; gap:10px; min-width:0; }
+.finance-filter-form > small, .finance-report > small { color:var(--muted); font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+#sheet .finance-filter-form .finance-draft-count { margin:0; }
+#sheet .finance-report > p { margin:0; }
+.finance-report > h3 { margin:8px 0 0; font-size:16px; }
+.finance-report > h3:first-child::first-letter { text-transform:uppercase; }
+.finance-report > p:has(.metric-value) { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto); gap:10px; align-items:baseline; }
+.finance-report .metric-value { color:var(--ink); font-variant-numeric:tabular-nums; text-align:right; max-width:100%; overflow-wrap:anywhere; }
+
+/* Copyable client reminder text uses the app typeface, not a desktop editor. */
+#sheet textarea.client-draft { font-family:inherit; font-size:16px; line-height:1.4; resize:none; overflow:auto; width:100%; box-sizing:border-box; }
+/* The seven-day overview is a dense list, not seven oversized cards. */
+#sheet button.schedule-week-row { padding-block:6px; margin-block:0; min-height:44px; }
+#sheet button.schedule-week-row small { margin-top:2px; line-height:1.3; }
+/* Equal optical breathing room in the existing Crystal 9 period selector. */
+#app .segment::before { top:4px; bottom:4px; left:4px; width:calc(25% - 8px); transform:translateX(calc(var(--index) * (100% + 8px))); }
+
+/* One-date schedule exceptions: existing forms, spacing and theme tokens. */
+.work-exception-baseline {display:grid;gap:4px;padding:12px 0;border-bottom:1px solid var(--line);}
+.work-exception-baseline span {color:var(--muted);font-size:14px;}
+.work-exception-times > label {display:grid;gap:5px;min-width:0;}
+.work-exception-warning {color:var(--accent);font-size:14px;line-height:1.45;padding:9px 11px;border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,transparent);}
+.work-exception-row > span {min-width:0;flex:1;}
+.work-exception-row > svg {flex:none;}
+.work-exception-row b {font-weight:600;}
+
+/* Compact saved-visit actions: use existing rows and accent palette. */
+#sheet .visit-action-entry > span,
+#sheet .visit-action-context { min-width: 0; text-align: start; }
+#sheet .visit-action-context { margin: 4px 0 8px; display: grid; gap: 5px; }
+#sheet .visit-action-context strong { font-size: 17px; overflow-wrap: anywhere; }
+#sheet .visit-action-context small { color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+#sheet .visit-action-state,
+#sheet .visit-action-note { font-size: 13px; line-height: 1.5; color: var(--muted); }
+#sheet .visit-action-state { margin: 8px 0 4px; }
+#sheet .visit-action-row { min-height: 48px; gap: 10px; text-align: start; }
+#sheet .visit-action-row > span { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; line-height: 1.3; }
+#sheet .visit-action-row svg { flex: 0 0 20px; }
+#sheet .visit-action-row > span svg { color: var(--accent); }
+#sheet .visit-action-danger > span svg { color: var(--theme-negative,#b62726); }
+#sheet .visit-action-complete { color: var(--accent); font-weight: 650; }
+#sheet .visit-action-note { margin: 14px 0 4px; }
+#sheet .visit-reschedule { display: grid; gap: 12px; }
+#sheet .visit-reschedule .pair { min-width: 0; }
+#sheet .visit-reschedule .visit-reschedule-slots { min-width: 0; }
+#sheet .visit-reschedule .visit-reschedule-slots > small { display: block; margin-bottom: 5px; }
+#sheet .visit-reschedule .visit-reschedule-warning { color: var(--accent); font-size: 13px; line-height: 1.4; min-height: 19px; margin: 0; }
+#sheet .visit-reschedule .chips { min-height: 45px; align-items: center; }
+#sheet .visit-reschedule button.primary:disabled { opacity: .5; }
+#sheet .visit-no-slots { color: var(--muted); font-size: 14px; }
+#sheet .visit-reschedule .clock-value { font-size: 16px; font-weight: 400; }
+#sheet .visit-reschedule .chips button:not(.chosen) { background: var(--theme-option-bg,#3634450a); }
+
+
+/* Optional monthly income goal: compact, original C9 palette and controls. */
+.finance-goal-add { min-height:44px; }
+.finance-goal-add > span:first-child { min-width:0; overflow-wrap:anywhere; }
+.finance-goal-link { color:var(--accent); font-size:14px; flex:none; }
+.finance-goal { display:grid; gap:7px; border:1px solid var(--line); border-radius:16px; padding:10px 12px; min-width:0; margin-block:8px; }
+.finance-goal-head { display:flex; gap:8px; justify-content:space-between; align-items:center; min-width:0; }
+.finance-goal-head > span { min-width:0; overflow-wrap:anywhere; }
+.finance-goal-head strong { font-size:16px; }
+.finance-goal-head .text-action { min-height:44px; padding:6px 2px; flex:none; font-size:14px; }
+.finance-goal small, #sheet .finance-goal-help { display:block; font-size:12px; line-height:1.4; color:var(--muted); overflow-wrap:anywhere; }
+.finance-goal-value { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto); gap:8px; align-items:baseline; font-size:14px; }
+.finance-goal-value > span { color:var(--muted); overflow-wrap:anywhere; }
+.finance-goal-value > b { text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; color:var(--ink); }
+.finance-goal-bar, .finance-goal-private { height:7px; border-radius:8px; }
+.finance-goal-bar { background:var(--line); overflow:hidden; }
+.finance-goal-bar > span { background:var(--accent); height:100%; display:block; border-radius:inherit; }
+.finance-goal .finance-goal-state.in { color:var(--green); font-weight:550; }
+
+/* Calendar view selector and proportional multi-day columns. Crystal 9.3 palette. */
+#sheet .calendar-mode-choice {display:grid;grid-template-columns:26px minmax(0,1fr) 24px;gap:13px;min-height:49px;padding:10px 0;text-align:left;align-items:center;}
+#sheet .calendar-mode-choice > svg {width:23px;height:23px;}
+#sheet .calendar-mode-choice[aria-pressed=true] {color:var(--accent);}
+#sheet .calendar-mode-choice[aria-pressed=true] > span {font-weight:650;}
+.calendar-mode-spacer {width:24px;height:24px;}
+.multi-calendar-header {padding-bottom:3px;}
+.multi-day-head,.multi-grid {--multi-axis:44px;display:grid;grid-template-columns:var(--multi-axis) repeat(var(--multi-cols),minmax(0,1fr));}
+.multi-day-head {margin-inline:calc(6px - var(--gutter));align-items:center;min-height:55px;border-bottom:1px solid var(--line);}
+.multi-day-heading {display:grid;justify-items:center;align-content:center;gap:2px;min-width:0;min-height:50px;font-size:10px;color:var(--muted);white-space:nowrap;touch-action:manipulation;}
+.multi-day-heading b {width:30px;height:30px;display:grid;place-items:center;border-radius:50%;font-size:15px;color:var(--ink);font-weight:600;}
+.multi-day-heading.closed:not(.selected) {color:var(--muted);}
+.multi-day-heading.closed:not(.selected) b {color:var(--muted);}
+.multi-day-heading.current:not(.selected) b {border:1px solid var(--accent);color:var(--accent);}
+.multi-day-heading.selected b {background:var(--accent);color:#fff;}
+.multi-day-heading:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
+.multi-schedule {padding:10px 6px 12px;}
+.multi-grid {position:relative;isolation:isolate;min-width:0;margin:0;touch-action:pan-y;}
+.multi-axis,.multi-column {position:relative;min-width:0;height:100%;}
+.multi-axis {z-index:2;color:var(--muted);}
+.multi-hour-label,.multi-now-label {position:absolute;left:0;right:3px;transform:translateY(-50%);font-size:10px;line-height:1.2;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;pointer-events:none;}
+.multi-hour-label.overlapping {opacity:0;}
+.multi-axis .multi-now-label {width:auto!important;min-width:0;font-size:11px;line-height:1.2;padding:0;color:var(--accent);font-weight:650;background:var(--paper);}
+.multi-column {border-left:1px solid var(--line);background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px var(--multi-hour));}
+.multi-column:last-child {border-right:1px solid var(--line);}
+.multi-off-hours {position:absolute;left:0;right:0;background:color-mix(in srgb,var(--muted) 7%,transparent);pointer-events:none;z-index:0;}
+.multi-event {position:absolute;z-index:2;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;min-width:0;min-height:0;box-sizing:border-box;overflow:hidden;padding:3px 3px 2px;border-radius:6px;border-left:2px solid var(--accent);background:var(--theme-event,#ffede1);color:var(--ink);text-align:left;font-size:12px;line-height:1.18;touch-action:pan-y;}
+.multi-event time,.multi-event-name,.multi-event small {display:block;flex:none;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;word-break:normal;}
+.multi-event time {width:auto;min-width:0;padding:0;font-size:10px;font-weight:550;font-variant-numeric:tabular-nums;color:var(--muted);}
+.multi-event-name {font-weight:650;}
+.multi-event small {margin:1px 0 0;font-size:10px;line-height:1.2;color:var(--muted);}
+.multi-event.multi-compact {padding:2px 2px 1px;font-size:10px;border-radius:4px;}
+.multi-event.multi-compact time {font-size:9px;}
+.multi-event.multi-tiny {padding:0;justify-content:center;}
+.multi-event-cue {width:100%;height:3px;background:color-mix(in srgb,var(--accent) 56%,transparent);border-radius:2px;}
+.multi-event.multi-block {background:color-mix(in srgb,var(--muted) 12%,var(--paper));border-left-color:var(--muted);}
+.multi-event.multi-settled {background:color-mix(in srgb,var(--green,#226431) 11%,var(--paper));border-left-color:var(--green,#226431);}
+.multi-event:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;z-index:4;}
+.multi-now-line {position:absolute;left:0;right:0;height:1px;background:var(--accent);pointer-events:none;z-index:1;}
+.multi-now-line::before {content:'';position:absolute;left:-3px;top:-2px;width:5px;height:5px;border-radius:50%;background:var(--accent);}
+.month-schedule {padding:6px 8px;}
+.month-view-weekdays,.month-view-grid {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));}
+.month-view-weekdays > span {text-align:center;font-size:12px;color:var(--muted);padding:7px 0;}
+.month-view-grid {border-top:1px solid var(--line);border-left:1px solid var(--line);}
+.month-cell {position:relative;display:flex;flex-direction:column;align-items:center;gap:1px;min-width:0;min-height:66px;padding:4px 1px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);overflow:hidden;touch-action:manipulation;text-align:center;}
+.month-cell b {width:27px;height:27px;display:grid;place-items:center;border-radius:50%;font-size:14px;font-weight:550;}
+.month-cell.month-dim b,.month-cell.month-closed b {color:var(--muted);}
+.month-cell.month-closed {background:color-mix(in srgb,var(--muted) 6%,transparent);}
+.month-cell.month-selected b {color:#fff;background:var(--accent);}
+.month-cell.month-today:not(.month-selected) b {color:var(--accent);border:1px solid var(--accent);}
+.month-count {font-size:10px;line-height:13px;color:var(--accent);font-weight:650;}
+.month-preview {display:block;max-width:100%;min-width:0;font-size:10px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);}
+.month-block-dot {width:5px;height:5px;margin-top:4px;border-radius:50%;background:var(--muted);}
+.month-cell:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;z-index:2;}
+.month-view-help {font-size:13px;line-height:1.4;color:var(--muted);margin:12px 8px;}
+
+/* Local consumables: compact Crystal 9 rows, no financial amounts or dashboard badges. */
+.inventory-summary {font-size:14px;color:var(--muted);margin:12px 0 4px;}
+.inventory-section {font-size:16px;margin:10px 0 0;}
+.inventory-row {min-height:52px;}
+.inventory-name {flex:1;min-width:0;}
+.inventory-name b {font-weight:600;}
+.inventory-name small {white-space:normal;overflow-wrap:anywhere;}
+.inventory-count {display:flex;align-items:center;gap:5px;min-width:0;max-width:49%;text-align:right;font-variant-numeric:tabular-nums;font-weight:650;overflow-wrap:anywhere;}
+.inventory-count svg {flex:none;}
+.inventory-low {color:var(--accent);}
+.inventory-detail {display:grid;gap:7px;padding:3px 0 10px;}
+.inventory-detail h3 {font-size:18px;line-height:1.35;overflow-wrap:anywhere;}
+.inventory-detail strong {font-size:clamp(25px,7vw,34px);font-variant-numeric:tabular-nums;line-height:1.25;overflow-wrap:anywhere;}
+.inventory-detail p {margin:0;font-size:14px;}
+.inventory-detail.inventory-compact {padding:0;}
+.inventory-hint {font-size:13px;color:var(--muted);line-height:1.4;}
+
+
+/* Client statistics: read-only, uses existing sheet and row language. */
+.client-insights { display:grid; gap:8px; min-width:0; }
+.client-insights h3 { margin:12px 0 5px; font-size:16px; line-height:1.3; overflow-wrap:anywhere; }
+.client-insights small { color:var(--muted); font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+.insight-date-nav { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:6px; }
+.insight-date-nav .icon { width:44px; height:44px; }
+.insight-date-nav .icon:disabled { opacity:.35; }
+.insight-period-title { display:block; text-align:center; font-size:15px; line-height:1.3; overflow-wrap:anywhere; }
+.client-insights > .text-action { min-height:44px; justify-self:center; }
+.insight-period-content, .insight-rebooking-section { display:grid; gap:8px; min-width:0; }
+.insight-metric { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:10px; font-size:15px; }
+.insight-metric span { color:var(--muted); overflow-wrap:anywhere; }
+.insight-metric b { text-align:right; font-variant-numeric:tabular-nums; }
+#sheet .insight-empty, #sheet .insight-rebooking-count { margin:0; }
+.insight-rebooking-section { border-top:1px solid var(--line); margin-top:9px; padding-top:4px; }
+.insight-rebooking-section > label { margin-top:4px; }
+.insight-client-row > span { min-width:0; flex:1 1 auto; overflow-wrap:anywhere; }
+.insight-client-row b { display:block; max-width:100%; text-align:left; font-weight:550; overflow-wrap:anywhere; }
+.insight-client-row > svg { flex:0 0 22px; }
+.insight-rebooking > .secondary { margin-top:10px; }
+
+/* Optional free-time filters, using the existing Crystal 9 sheet controls. */
+#sheet .window-search { min-width:0; }
+#sheet .window-filter { margin-top:0; }
+#sheet .window-filter > summary { min-height:44px; padding-block:10px; }
+#sheet .window-filter-active { margin-left:auto; color:var(--muted); font-size:11px; font-weight:500; }
+#sheet .window-filter-active[hidden],#sheet .window-search-status[hidden],#sheet .window-date-fields[hidden],#sheet .window-time-fields[hidden] { display:none!important; }
+#sheet .window-filter-fields { display:grid; gap:10px; min-width:0; padding:0 0 12px; }
+#sheet .window-filter-fields label { gap:6px; min-width:0; color:var(--muted); font-size:13px; }
+#sheet .window-filter-fields :is(select,input[type=number],input[type=date]) { width:100%; min-height:44px; min-width:0; box-sizing:border-box; }
+#sheet .window-filter-fields .date-control { width:100%; }
+#sheet .window-filter-fields .clock-value { font-size:16px; font-weight:400; }
+#sheet .window-filter-fields .pair { gap:10px; }
+#sheet .window-time-fields { display:grid; gap:4px; min-width:0; }
+#sheet .window-time-fields > small { font-size:11px; color:var(--muted); line-height:1.35; }
+#sheet .window-filter-reset { min-height:44px; margin-top:2px; }
+#sheet .window-search-status { margin:4px 0 10px; font-size:13px; line-height:1.4; overflow-wrap:anywhere; }
+#sheet .window-search-status.invalid { color:var(--accent); font-weight:550; }
+#sheet .window-result-day { min-width:0; }
+#sheet .window-result-day h3 { overflow-wrap:anywhere; }
+
+/* Equal peer actions on the stock detail, retaining the shared theme color. */
+#sheet .inventory-peer-actions :is(button.primary,button.secondary) { border-radius:26px; min-height:48px; }
+html[data-theme-active][data-theme-base=minimal] #sheet .inventory-peer-actions :is(button.primary,button.secondary) {border-radius:14px}
+
+/* Consumable movements: local journal, concise rows. */
+.inventory-history {margin-top:6px;}
+.inventory-movement {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,45%);align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line);min-height:44px;}
+.inventory-movement > span {min-width:0;}
+.inventory-movement b {font-size:14px;font-weight:600;}
+.inventory-movement small {display:block;color:var(--muted);font-size:12px;line-height:1.3;margin-top:3px;overflow-wrap:anywhere;}
+.inventory-movement-amount {text-align:right;font-size:14px;font-weight:550;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+
+
+/* Personal day checklist uses the original native-input C9 SVG check. */
+.daily-checklist { display:grid; gap:10px; min-width:0; }
+#sheet .daily-checklist-date { margin:0; line-height:1.4; }
+.daily-checklist-date::first-letter { text-transform:uppercase; }
+.daily-details-link > span,.daily-note-row > span { min-width:0; flex:1 1 auto; overflow-wrap:anywhere; }
+.daily-note-row > svg,.daily-details-link > svg { flex:0 0 22px; }
+.daily-note-row .daily-note-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.daily-checklist-tools { display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:44px; }
+.daily-checklist-tools h3 { margin:0; font-size:16px; }
+.daily-checklist-count { color:var(--muted); font-size:13px; }
+.daily-checklist-count:not(:empty) { display:block; margin-top:3px; }
+.daily-undo { flex:none; min-height:44px; padding-inline:2px; }
+.daily-undo[hidden] { display:none !important; }
+.daily-task { display:flex; align-items:center; gap:6px; min-width:0; border-bottom:1px solid var(--line); }
+.daily-task-toggle { display:flex; flex:1 1 auto; align-items:center; min-width:0; min-height:48px; gap:10px; padding:8px 0; color:var(--ink); font-size:15px; font-weight:450; cursor:pointer; }
+.daily-task-title { min-width:0; overflow-wrap:anywhere; white-space:normal; line-height:1.4; }
+.daily-task.done .daily-task-title { color:var(--muted); text-decoration:line-through; }
+.daily-task > .icon { width:44px; height:44px; flex:0 0 44px; }
+#sheet .daily-task-empty { margin:4px 0 8px; }
+.daily-note-help { color:var(--muted); font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+#sheet textarea[name=dailyNote] { font:inherit; resize:none; min-height:112px; }
+
+/* Optional catalog search and categories; plain Crystal 9 field and row geometry. */
+#sheet .catalog-controls {display:grid;gap:10px;margin:12px 0 4px;min-width:0}
+#sheet .catalog-query {width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:15px}
+#sheet .catalog-controls .pair {gap:8px}
+#sheet .catalog-controls label {min-width:0}
+#sheet .catalog-controls select {width:100%;min-height:44px;text-overflow:ellipsis}
+#sheet .catalog-service-row {min-height:52px;display:flex;align-items:center;gap:12px}
+#sheet .catalog-service-name {min-width:0;flex:1;overflow-wrap:anywhere}
+#sheet .catalog-service-name b {font-weight:550}
+#sheet .catalog-service-name small {white-space:normal;overflow-wrap:anywhere}
+#sheet .catalog-service-price {flex:0 1 auto;max-width:46%;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+
+/* Keep low-stock warnings legible in the current accent. */
+#sheet .inventory-detail p.inventory-low { color:var(--accent); }
+
+/* Optional customer availability uses familiar C9 form controls. */
+#sheet .wait-preferences > summary { min-height:44px; padding-block:10px; }
+#sheet .wait-preference-fields { display:grid; gap:8px; padding-bottom:12px; min-width:0; }
+#sheet .wait-latest[hidden],#sheet .wait-preference-clock[hidden] { display:none!important; }
+#sheet .wait-preference-fields .pair { gap:10px; }
+#sheet .wait-preference-fields :is(label,select,.date-control) { min-width:0; }
+#sheet .wait-preference-fields .date-control { width:100%; }
+#sheet .wait-preference-clock small { display:block; margin-top:6px; color:var(--muted); }
+
+
+/* Availability draft stays inside the current search and its scroll state. */
+#sheet .window-share-tools[hidden],#sheet .window-share-draft[hidden] { display:none!important; }
+#sheet .window-share-tools { min-width:0; margin-block:2px 6px; }
+#sheet .window-share-open { min-height:44px; text-align:left; padding-inline:0; }
+#sheet .window-share-draft { display:grid; gap:9px; min-width:0; border:1px solid var(--line); border-radius:16px; padding:10px 12px; margin-bottom:8px; }
+#sheet .window-share-draft small { color:var(--muted); font-size:13px; line-height:1.4; }
+#sheet .window-share-text { width:100%; min-width:0; resize:vertical; white-space:pre-wrap; font-size:15px; line-height:1.4; }
+#sheet .window-share-help { margin:0; font-size:13px; overflow-wrap:anywhere; }
+#sheet .window-share-draft .pair button { min-height:44px; padding-inline:6px; font-size:14px; }
+
+/* Session-only view return, shown only after drilling into one date. */
+#sheet .calendar-context-back {color:var(--accent);border-bottom:1px solid var(--line);}
+#sheet .calendar-context-back span {font-weight:600;}
+
+/* Keep quantities and units intact even when a narrow movement row wraps. */
+.inventory-movement-amount {display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:baseline;gap:2px 4px}
+.inventory-quantity {white-space:nowrap;max-width:100%}
+
+#sheet .window-share-text {max-height:240px; overflow-y:auto;}
+
+/* Native press flash is suppressed; the actual check stroke gives feedback. */
+#sheet .daily-task-toggle,#sheet .daily-task-toggle * {-webkit-tap-highlight-color:transparent;}
+
+/* Do not move the catalog controls when live filtering shortens the list. */
+#sheet:has(.catalog-controls) {min-height:min(var(--catalog-floor,0px),calc(var(--visible,100dvh) - env(safe-area-inset-top) - 10px))}
+#sheet .catalog-controls input,#sheet .catalog-controls select {-webkit-tap-highlight-color:transparent;}
+
+/* Optional client personalization; anonymous legacy rows keep their layout. */
+#sheet .client-favorite {min-height:44px;}
+#sheet .client-favorite[aria-pressed=true] {color:var(--accent);}
+#sheet .client-favorite[aria-pressed=true] svg,.client-list-star svg {fill:currentColor;}
+#app .client-list-star {display:inline-flex;color:var(--accent);vertical-align:middle;margin-inline-start:5px;}
+#app .client-list-star svg {width:14px;height:14px;}
+#app .client-list-tags {color:var(--muted);}
+#sheet .client-profile-tags {display:flex;flex-wrap:wrap;gap:6px;margin:3px 0 5px;}
+#sheet .client-profile-tags span {border:1px solid var(--line);border-radius:12px;padding:5px 9px;font-size:13px;overflow-wrap:anywhere;max-width:100%;}
+#sheet .client-tags-help {display:block;color:var(--muted);font-size:12px;margin:2px 0 10px;}
+
+/* Explicit reusable checklists, within existing Crystal 9 sheets. */
+.daily-template-panel { min-width:0; display:grid; gap:10px; }
+.daily-template-link > span { min-width:0; flex:1 1 auto; overflow-wrap:anywhere; }
+.daily-template-link > svg { flex:0 0 22px; }
+.daily-template-preview { margin:0; padding:0; list-style:none; }
+.daily-template-preview > li { padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.daily-template-preview small { display:block; color:var(--muted); font-size:13px; margin-top:3px; }
+#sheet textarea[name=templateTitles] { min-height:148px; resize:vertical; }
+
+/* Shopping draft: inline action appears only for an actual deficit. */
+#sheet .inventory-shopping-action { min-height:44px; padding:8px 0; text-align:left; }
+#sheet .inventory-shopping-intro { color:var(--muted); font-size:14px; line-height:1.45; margin:0 0 12px; }
+#sheet textarea.inventory-shopping-draft { min-height:120px; max-height:42vh; overflow:auto; line-height:1.45; }
+
+/* Local money reveal: actual saved values aren't present in concealed inputs.
+   Keep the usual field geometry and the rest of the form usable. */
+#sheet .money-reveal { min-height:44px; gap:9px; padding:8px 0; color:var(--accent); font-size:14px; line-height:1.35; border-bottom:0; text-align:start; }
+#sheet .money-reveal > span { flex:1; min-width:0; }
+#sheet .money-reveal svg { flex:0 0 20px; }
+#sheet .money-reveal:disabled { color:var(--muted); opacity:1; }
+#sheet .money-reveal[hidden] { display:none!important; }
+#sheet input[data-money-concealed]:disabled { opacity:1; -webkit-text-fill-color:var(--muted); color:var(--muted); }
+#sheet input[data-money-concealed]::placeholder { opacity:1; color:var(--muted); }
+
+/* Transient snapped-time guide; confined to the existing time axis and
+   underneath lifted cards, so the target never hides appointment text. */
+#app .timeline .drag-time-target {position:absolute;left:0;right:0;height:0;z-index:4;pointer-events:none;visibility:hidden;color:var(--accent);}
+#app .timeline .drag-time-target.shown {visibility:visible;}
+#app .timeline .drag-time-target.clash {color:#b44136;}
+#app .timeline .drag-time-target span {position:absolute;left:0;top:0;transform:translateY(-50%);width:45px;padding:3px 1px;text-align:center;border-radius:6px;border:1px solid currentColor;background:var(--paper);font-size:11px;font-weight:650;line-height:13px;white-space:nowrap;}
+#app .timeline .drag-time-target i {position:absolute;left:48px;right:0;top:0;border-top:1px solid currentColor;opacity:.65;}
+#app .timeline .rule.drag-time-match {border-color:var(--accent);}
+#app .timeline .rule.drag-time-overlap small,#app .timeline .now.drag-time-overlap time {visibility:hidden;}
+#app .timeline .bar.calendar-landing-active {transition:none;}
+
+/* Invalid monetary input has persistent inline feedback; no geometry change
+   in the normal state and no focus/caret movement when paste is rejected. */
+#sheet .money-format-error[hidden] { display:none !important; }
+#sheet .money-format-error { display:block; color:var(--accent); font-size:12px; line-height:1.35; font-weight:550; overflow-wrap:anywhere; min-width:0; }
+#sheet .booking label:not(.pair label):has(.money-format-error:not([hidden])) { flex-wrap:wrap; }
+#sheet .booking label:not(.pair label) .money-format-error { flex:0 0 100%; padding-bottom:5px; }
+#sheet input[data-money-format-error] { outline:1px solid var(--accent); outline-offset:-1px; }
+
+/* Pulse readout prefers a two-line band above the graph; compact heights
+   retain a bounded, opaque tooltip opposite the selected point. */
+#app .chart:has([data-pulse]) {touch-action:pan-y;}
+#app .chart [data-pulse] {pointer-events:none;}
+#app .chart .pulse-guide {color:var(--accent);pointer-events:none;}
+#app .chart .pulse-tooltip {position:absolute;top:2px;right:4px;width:min(182px,max(160px,calc(50% - 6px)));padding:4px 7px;background:var(--theme-card,var(--paper));color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 3px 10px #0001;pointer-events:none;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;z-index:1;}
+#app .chart .pulse-tooltip.pulse-left {right:auto;left:4px;}
+#app .chart .pulse-tooltip .pulse-date {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:16px;}
+#app .chart .pulse-tooltip > span {display:flex;justify-content:space-between;align-items:center;gap:4px;color:var(--muted);white-space:nowrap;min-width:0;}
+#app .chart .pulse-tooltip strong {font-size:12px;line-height:16px;text-align:right;color:var(--ink);font-weight:650;white-space:nowrap;min-width:0;}
+#app .chart .pulse-tooltip.pulse-band {left:4px;right:4px;width:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"date net" "income expense";column-gap:12px;row-gap:1px;padding:0 2px;border:0;border-radius:0;box-shadow:none;line-height:14px;}
+#app .chart .pulse-tooltip.pulse-band .pulse-date {grid-area:date;}
+#app .chart .pulse-tooltip.pulse-band .pulse-income {grid-area:income;}
+#app .chart .pulse-tooltip.pulse-band .pulse-expense {grid-area:expense;}
+#app .chart .pulse-tooltip.pulse-band .pulse-net {grid-area:net;}
+#app .chart .pulse-tooltip.pulse-band :is(strong,.pulse-date) {font-size:12px;line-height:14px;}
+
+/* Day at minimum zoom still needs room to expose the last appointment
+   above an Undo notice. Keep this tail beyond midnight permanently:
+   removing temporary padding would clamp scrollTop and jump after toast
+   expiry. It does not add hours or change the timeline's time geometry. */
+#app .scroller:has(.timeline) {
+  padding-bottom:calc(var(--nav-height) + 94px);
+}
+
+/* The period-on-period percentage is not a selected day/month value.
+   Its reserved slot stays the same; only its ink yields to the Pulse
+   band, then instantly returns on dismissal. No two text layers overlap. */
+#app .balance:has(.chart.pulse-active) .profit small {visibility:hidden;}
+
+/* Schedule list only: give the 44px payment action breathing room inside
+   rounded cards, without moving the shared time/appointment rail. */
+#app .schedule > .entry > .quick {
+  margin-inline-end:8px;
+  flex:0 0 44px;
+  width:44px;
+  height:44px;
+  min-width:44px;
+  min-height:44px;
+}
+#app .schedule > .entry > .event > time,
+#app .schedule > .gap > time,
+#app .schedule > .now > time {
+  padding-inline-start:10px;
+}
+/* The list's current-time marker must clear the actual glyphs, even at
+   enlarged or monospaced digit fonts. The dot extends 4px into this buffer;
+   keep the regular timeline marker and shared vertical alignment untouched. */
+#app .schedule > .now > time {width:max-content;min-width:66px;padding-inline-end:12px;}
+#app .schedule > .gap > i {margin-inline-end:8px;}
+
+/* Breaks use the same neutral treatment as multi-day blocks, including
+   compressed stripes. A collision remains red and keeps its existing cue. */
+#app .timeline .bar.bar-block:not(.clash) {
+  background:color-mix(in srgb,var(--muted) 12%,var(--paper));
+  box-shadow:inset 3px 0 color-mix(in srgb,var(--muted) 50%,var(--paper));
+}
+#app .timeline .bar.bar-block.lift:not(.clash) {
+  box-shadow:inset 3px 0 color-mix(in srgb,var(--muted) 50%,var(--paper)),0 12px 26px #47363425;
+}
+#app .timeline .bar.bar-block:not(.clash) .drag {color:var(--muted);}
+
+/* Only imported historical overlaps receive lanes. Shared hour grid and
+   ordinary single-lane card geometry remain exactly as before. */
+#app .timeline .bar.day-overlap .event {padding-inline:4px;}
+#app .timeline .bar.day-overlap .event b {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+#app .timeline .bar.day-overlap .drag {flex:0 0 44px;}
+/* If two independent 44px targets do not fit, keep the whole lane editable
+   and use the existing edit/reschedule sheet rather than a tiny grip. */
+@media (max-width:353px) {#app .timeline .bar.day-lanes-3 .drag {display:none;}}
+@media (max-width:443px) {#app .timeline .bar.day-lanes-4 .drag {display:none;}}
+@media (max-width:533px) {#app .timeline .bar.day-lanes-5 .drag {display:none;}}
+#app .timeline .bar.day-overlap-dense {background:color-mix(in srgb,var(--muted) 12%,var(--paper));box-shadow:inset 3px 0 var(--muted);}
+
+/* Keep real text insets independent of the 44px quick-payment target. */
+#app .schedule > .entry:not(.block) > .event > .copy {padding-inline-end:8px;}
+/* A service shortcut is a button, not an entire horizontal page. Keep its
+   full text in the DOM while a very long label leaves the next chip visible. */
+#sheet .booking .chips > button[data-do^="fill:"] {max-inline-size:min(75%,18rem);min-inline-size:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+/* Expense offers two peer submit paths. Their fully painted hit targets
+   scroll together rather than letting a sticky primary cover the second. */
+#sheet form.booking:has(>button[value="again"]) > .save {position:static;margin-bottom:0;padding-bottom:0;}
+#sheet form.booking:has(>button[value="again"]) > button[value="again"] {margin-top:8px;}
+
+/* Money privacy must not change the intrinsic value column width or wrap
+   adjacent metric labels. The sizer contains only figure spaces and neutral
+   formatting, is invisible and aria-hidden; the visible mask is positioned
+   over the reserved line without contributing a second baseline. */
+.finance-value-private {position:relative;}
+.finance-value-private .finance-value-sizer {visibility:hidden;}
+.finance-value-private .finance-value-mask {position:absolute;inset-inline-end:0;top:0;white-space:nowrap;}
+.finance-value-sizer .finance-value-prefix::before {content:'-';}
+/* Keep the native clear behavior but draw the affordance in the field's
+   own current ink rather than an operating-system blue. */
+input[type=search]::-webkit-search-cancel-button {
+  -webkit-appearance:none;appearance:none;width:24px;height:24px;
+  background-color:currentColor;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6L18 18M18 6L6 18' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center/18px 18px no-repeat;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6L18 18M18 6L6 18' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center/18px 18px no-repeat;
+  cursor:pointer;
+}
+/* The phone text already shares a 44px contact row with Copy; give the
+   actual call link the full existing height without changing placement. */
+#sheet .client-contact a {display:inline-flex;align-items:center;min-height:44px;}
+/* Reserve a consistent visual gap between a long sheet title and the
+   independent 44px Close button; very long totals wrap instead of touching. */
+#sheet .sheethead {column-gap:10px;}

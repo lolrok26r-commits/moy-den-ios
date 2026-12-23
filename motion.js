@@ -4,6 +4,7 @@ const motion = (() => {
   let previous
   let closing
   let pressed
+  let liquidHotspotGroup
 
   function preference(kind='list') { return window.theme?.motion?.(kind) || { preset:'smooth',durationScale:1,easing:ease } }
   function isReduced(kind) { return reduced.matches || preference(kind).preset === 'instant' }
@@ -15,6 +16,32 @@ const motion = (() => {
     if(config.preset==='bounce'&&frames.length===2&&!frames.some(x=>x.height||x.width||x.scale||x.transform?.includes('scaleY'))){list=[{...list[0],scale:.98},{...list[1],offset:.72,scale:1.025},{...list[1],scale:1}]}
     const scale=Number(config.durationScale)||1
     return el.animate(list, { duration: Math.max(50, Math.min(700, duration*scale)), easing: easing || config.easing || ease, delay, fill: 'backwards' })
+  }
+
+  function boundedCurve(value){
+    const match=/^cubic-bezier\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)$/.exec(value||'')
+    return match?match.slice(1).map(v=>Math.min(1,Math.max(0,Number(v)))):null
+  }
+  function curveProgress(curve,t){
+    if(t<=0||t>=1||!curve)return Math.max(0,Math.min(1,t))
+    const [x1,y1,x2,y2]=curve
+    const bezier=(a,b,p)=>3*(1-p)*(1-p)*p*a+3*(1-p)*p*p*b+p*p*p
+    let lo=0,hi=1
+    for(let i=0;i<12;i++){const p=(lo+hi)/2;if(bezier(x1,x2,p)<t)lo=p;else hi=p}
+    return Math.max(0,Math.min(1,bezier(y1,y2,(lo+hi)/2)))
+  }
+
+  // Layout-dependent disclosures stage opacity and height independently.
+  // Apply the user's curve *inside each phase* so hidden text cannot leak
+  // through an incompletely expanded clip. Spring/bounce preserve their
+  // acceleration but clamp overshoot: negative or excess heights are unsafe.
+  function staged(el,frames,ms,kind='list'){
+    if(!el||isReduced(kind))return null
+    const config=preference(kind)
+    const curve=boundedCurve(config.easing)
+    const easing=curve?'cubic-bezier('+curve.join(',')+')':config.easing==='linear'?'linear':ease
+    const duration=Math.max(50,Math.min(700,ms*(Number(config.durationScale)||1)))
+    try{return el.animate(frames.map((frame,i)=>i===frames.length-1?frame:{...frame,easing}),{duration,easing:'linear',fill:'both'})}catch{return null}
   }
 
   function refresh(el, x = 0, y = 3) {
@@ -44,6 +71,55 @@ const motion = (() => {
     }
   }
 
+  // Liquid lenses are visual-only: pointer-transparent, no new chip
+  // children, no change to calendar/scroll math. Geometry is read once per
+  // selection, and interrupted animations continue from their painted position.
+  const isLiquid=()=>document.documentElement.dataset.themeBase==='liquid'
+  let previousLiquidWeek
+  function liquidWeek() {
+    const week=app.querySelector('.week'),target=week?.querySelector('.selected b')
+    let lens=week?.querySelector('.liquid-week-lens')
+    if(!isLiquid()||!week||!target){
+      lens?.remove();if(week)delete week.dataset.liquidLens;previousLiquidWeek=null;return
+    }
+    const wr=week.getBoundingClientRect(),tr=target.getBoundingClientRect()
+    if(!wr.width||!tr.width)return
+    const next={x:tr.left-wr.left,y:tr.top-wr.top,w:tr.width,h:tr.height,key:monday(day),day}
+    const prev=lens?(()=>{const r=lens.getBoundingClientRect();return {...previousLiquidWeek,x:r.left-wr.left,y:r.top-wr.top,w:r.width,h:r.height}})():previousLiquidWeek
+    if(!lens){
+      lens=document.createElement('span');lens.className='liquid-week-lens';lens.setAttribute('aria-hidden','true');week.append(lens)
+    }
+    lens.getAnimations().forEach(a=>a.cancel())
+    lens.style.width=next.w+'px';lens.style.height=next.h+'px'
+    lens.style.transform=`translate(${next.x}px,${next.y}px)`
+    week.dataset.liquidLens='1'
+    if(prev&&prev.key===next.key&&prev.day!==next.day&&!isReduced('list')&&typeof lens.animate==='function'){
+      const duration=Math.min(360,Math.max(100,260*preference('list').durationScale))
+      lens.animate([{transform:`translate(${prev.x}px,${prev.y}px)`},{transform:lens.style.transform}],{duration,easing:'cubic-bezier(.18,.8,.25,1)'})
+    }
+    previousLiquidWeek=next
+  }
+  function liquidChips(row) {
+    if(!row)return
+    const target=row.querySelector('button.chosen')
+    if(!isLiquid()||!target){delete row.dataset.liquidLens;return}
+    if(!target.offsetWidth||!target.offsetHeight)return
+    const fresh=!row.dataset.liquidLens
+    if(fresh)row.dataset.liquidInstant='1'
+    row.style.setProperty('--liquid-chip-x',target.offsetLeft+'px')
+    row.style.setProperty('--liquid-chip-y',target.offsetTop+'px')
+    row.style.setProperty('--liquid-chip-width',target.offsetWidth+'px')
+    row.style.setProperty('--liquid-chip-height',target.offsetHeight+'px')
+    row.dataset.liquidLens='1'
+    if(fresh)requestAnimationFrame(()=>requestAnimationFrame(()=>{delete row.dataset.liquidInstant}))
+  }
+  function syncLiquidLenses(){
+    liquidWeek()
+    for(const row of document.querySelectorAll('#sheet :is(#slots .chips,.visit-reschedule-slots .chips,.window-duration-chips)'))liquidChips(row)
+  }
+  window.addEventListener('theme-material-change',()=>requestAnimationFrame(syncLiquidLenses))
+  window.addEventListener('resize',()=>requestAnimationFrame(syncLiquidLenses))
+
   function selectTab(nav) {
     const target = nav?.querySelector('.active')
     if (!target) return
@@ -56,17 +132,21 @@ const motion = (() => {
     const old = previous
     const empty = app.querySelector('.empty-day')
     previous = { page, day, timeline, empty }
+    liquidWeek()
     const main = app.querySelector('main')
     if (!old) return
     if (page !== old.page) {
       refresh(main, 0, 6)
+    } else if (page==='calendar'&&(multiView()||calendarView==='month')) {
+      // Multi-day column headers and hourly coordinates must stay aligned;
+      // never translate the scrolling grid independently of its header.
     } else if (old.day !== day || old.timeline !== timeline) {
       const dx = old.day === day ? 0 : day > old.day ? 12 : -12
       if (!empty || old.empty !== empty) refresh(main.querySelector('.scroller'), dx, 0)
       else if (old.timeline !== timeline) refresh(main.querySelector('.timeline, .gap'))
       if (dx) refresh(main.querySelector('.month'))
       if (monday(day) !== monday(old.day)) refresh(main.querySelector('.week'), dx * 2, 0)
-      else if (dx) {
+      else if (dx && !isLiquid()) {
         // Keep every numeral anchored and legible, even on a six-day jump.
         animate(main.querySelector('.week .selected b'), [
           { backgroundColor: 'var(--accent)', translate: -Math.sign(dx) * 3 + 'px' },
@@ -74,7 +154,7 @@ const motion = (() => {
         ], 210)
       }
     }
-    if (changed) {
+    if (changed && !(page==='calendar'&&(multiView()||calendarView==='month'))) {
       const el = app.querySelector('[data-do="edit:' + changed.id + '"]')
       if (!el) return
       refresh(changed.payment ? el.querySelector('.status') || el : el)
@@ -117,37 +197,87 @@ const motion = (() => {
     frame = requestAnimationFrame(fit)
   }
   viewport?.addEventListener('resize', () => {
-    sizeEffect?.cancel()
+    cancelSizeEffect()
     scheduleFit()
   })
   viewport?.addEventListener('scroll', scheduleFit)
-  sheet.addEventListener('focusin', scheduleFit)
+  sheet.addEventListener('focusin', e=>{if(e.target.matches('input,textarea,select'))cancelSizeEffect();scheduleFit()})
   sheet.addEventListener('animationend', scheduleFit)
 
-  let sizeEffect
+  let sizeEffect,reentryEffect,closeFallback,sizeRevision=0
+  function cancelSizeEffect(){
+    sizeRevision++
+    const fx=sizeEffect;sizeEffect=null
+    if(fx){fx.onfinish=fx.oncancel=null;fx.cancel()}
+  }
+  function replaceSheetSize(previousHeight){
+    const revision=sizeRevision
+    // Replacement is a layout-height transition, not movement of an
+    // already shortened/expanded surface. The actual bottom edge remains
+    // anchored. New contents, sticky controls and scrolling stay in normal
+    // layout, with no ghost or detached, negatively translated panel.
+    sheet.classList.add('size-anchored')
+    if(reentryEffect){reentryEffect.onfinish=reentryEffect.oncancel=null;reentryEffect.cancel();reentryEffect=null}
+    queueMicrotask(()=>{
+      if(revision!==sizeRevision||!sheet.open||closing||!previousHeight||isReduced('window'))return
+      // Don't fight the visual viewport or a deliberately full-screen
+      // result-list layout; those settle instantly at their natural size.
+      if(sheet.classList.contains('searching')||sheet.classList.contains('keyboard')||
+        sheet.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select'))return
+      const height=sheet.offsetHeight
+      if(Math.abs(height-previousHeight)<2)return
+      const config=preference('window')
+      const duration=Math.max(100,Math.min(400,220*(Number(config.durationScale)||1)))
+      // Do not use the generic animation helper: its optional scale/bounce/
+      // blur effects could move the bottom or change the readable contents.
+      let fx
+      try{fx=sheet.animate([{height:previousHeight+'px'},{height:height+'px'}],{duration,easing:ease,fill:'backwards'})}
+      catch{return}
+      sizeEffect=fx
+      const done=()=>{if(sizeEffect!==fx)return;sizeEffect=null;fx.onfinish=fx.oncancel=null;fx.cancel();scheduleFit()}
+      fx.onfinish=fx.oncancel=done
+    })
+  }
+  function shadeFactor(el,pseudo) {
+    const style=getComputedStyle(el,pseudo)
+    const color=style.backgroundColor
+    const alpha=color.startsWith('rgba(')?Number(color.slice(5,-1).split(',').at(-1)):color==='transparent'?0:1
+    const factor=alpha*Number(style.opacity)/(71/255)
+    return Number.isFinite(factor)?Math.max(0,Math.min(1,factor)):1
+  }
   function openSheet(previousHeight) {
-    sizeEffect?.cancel()
+    cancelSizeEffect()
     if (closing) {
-      closing.onfinish = null
+      // Reopening may replace a tall closing form with a short action
+      // menu. Carry only a bounded offset from the old exit: an entire
+      // viewport of inherited travel moves buttons across a real tap.
+      const distance=Math.max(0,Math.min(18,sheet.getBoundingClientRect().top-sheet.offsetTop))
+      sheet.style.setProperty('--entry-shade',shadeFactor(document.body,'::before'))
+      closing.onfinish=closing.oncancel=null
+      clearTimeout(closeFallback)
       closing.cancel()
       sheet.classList.remove('leaving')
-      closing = null
-      sheet.inert = false
-    }
-    if (!sheet.open) sheet.showModal()
-    else {
-      // The caller populates slots and hides optional form rows synchronously.
-      queueMicrotask(() => {
-        const height = sheet.offsetHeight
-        if (sheet.open && !closing && previousHeight && height !== previousHeight && !sheet.classList.contains('searching')) {
-          // Move the fully laid-out form as a single layer on expansion. Resizing
-          // it each frame caused sticky controls to reflow while it was opening.
-          const delta = height - previousHeight
-          sizeEffect = animate(sheet, [{ translate: '0 ' + delta + 'px' }, { translate: '0 0' }], 220)
-          if (sizeEffect) sizeEffect.onfinish = scheduleFit
+      sheet.style.removeProperty('--leaving-height')
+      closing=null
+      sheet.inert=false
+      sheet.classList.remove('size-anchored')
+      sheet.classList.add('reentering')
+      sheet.showModal()
+      // Bounded easing without scale/blur keeps each action's hit target
+      // inside its own 44px row throughout the fast re-entry.
+      reentryEffect=staged(sheet,[{transform:'translateY('+distance+'px)'},{transform:'translateY(0)'}],220,'window')
+      if(reentryEffect){
+        const fx=reentryEffect,done=()=>{
+          if(reentryEffect!==fx)return
+          reentryEffect=null;fx.onfinish=fx.oncancel=null;fx.cancel();scheduleFit()
         }
-      })
+        fx.onfinish=fx.oncancel=done
+      }
     }
+    else if (!sheet.open) {
+      sheet.classList.remove('size-anchored','reentering')
+      sheet.showModal()
+    } else replaceSheetSize(previousHeight)
     sheet.scrollTop = 0
     fit()
   }
@@ -160,6 +290,7 @@ const motion = (() => {
   }
   sheet.addEventListener('pointerdown', e => {
     if (!e.isPrimary || e.button !== 0 || !e.target.closest('.sheethead,.grip') || e.target.closest('button')) return
+    cancelSizeEffect()
     rebound?.cancel()
     pull = { id: e.pointerId, y: e.clientY, distance: 0, start: e.timeStamp }
     sheet.setPointerCapture(e.pointerId)
@@ -183,29 +314,44 @@ const motion = (() => {
 
   function closeSheet() {
     if (!sheet.open || closing) return
-    if (isReduced('window')) return sheet.close()
+    if (isReduced('window')) {
+      cancelSizeEffect();reentryEffect?.cancel();reentryEffect=null;resetPull()
+      sheet.classList.remove('reentering','size-anchored');return sheet.close()
+    }
     // Release the modal immediately. Only the non-interactive surface fades.
-    sizeEffect?.cancel()
     const distance = sheet.getBoundingClientRect().top - sheet.offsetTop
-    document.body.style.setProperty('--exit-shade', sheet.style.getPropertyValue('--shade') || '1')
+    // If the user closes mid-resize, preserve the painted surface height
+    // until the exit completes, instead of jumping to the natural height.
+    if(sizeEffect)sheet.style.setProperty('--leaving-height',sheet.offsetHeight+'px')
+    cancelSizeEffect()
+    if(reentryEffect){reentryEffect.onfinish=reentryEffect.oncancel=null;reentryEffect.cancel();reentryEffect=null}
+    sheet.classList.remove('reentering','size-anchored')
+    document.body.style.setProperty('--exit-shade',shadeFactor(sheet,'::backdrop'))
     resetPull()
     sheet.classList.add('leaving')
     sheet.close()
     sheet.inert = true
-    closing = animate(
+    try { closing = animate(
       sheet,
       [
         { transform: 'translateY(' + distance + 'px)' },
         { transform: 'translateY(' + (distance + sheet.offsetHeight + 20) + 'px)' },
       ],
-      175, 0, undefined, 'window'
-    )
-    if(!closing){sheet.classList.remove('leaving');sheet.inert=false;return}
-    closing.onfinish = () => {
+      280, 0, undefined, 'window'
+    ) } catch { closing=null }
+    if(!closing){sheet.classList.remove('leaving');sheet.style.removeProperty('--leaving-height');sheet.inert=false;return}
+    const fx=closing
+    function complete(){
+      if(closing!==fx)return
+      clearTimeout(closeFallback)
       sheet.classList.remove('leaving')
-      sheet.inert = false
-      closing = null
+      sheet.style.removeProperty('--leaving-height')
+      sheet.inert=false
+      closing=null
+      fx.onfinish=fx.oncancel=null;fx.cancel()
     }
+    fx.onfinish=fx.oncancel=complete
+    closeFallback=setTimeout(complete,Math.min(700,fx.effect?.getTiming().duration||280)+100)
   }
 
   document.addEventListener(
@@ -222,12 +368,37 @@ const motion = (() => {
     'pointerdown',
     (event) => {
       if (!event.isPrimary || event.button !== 0 || reduced.matches) return
-      pressed = event.target.closest('button')
+      const next=event.target.closest('button:not(:disabled)')
+      if(pressed&&pressed!==next)pressed.classList.remove('pressed')
+      pressed=next
+      if(liquidHotspotGroup){liquidHotspotGroup.classList.remove('liquid-hotspot');liquidHotspotGroup=null}
+      if(isLiquid()&&next&&preference('icon').preset!=='instant'){
+        const group=next.closest('#app .head>.icon')?.parentElement
+          || next.closest('#app header .datebar .arrows')
+          || next.closest('#app .panel .datebar')
+        if(group){
+          const r=group.getBoundingClientRect()
+          let x=r.left,y=r.top,w=r.width,h=r.height
+          if(group.matches('.head')){
+            const capsule=getComputedStyle(group,'::before')
+            w=parseFloat(capsule.width)||w;h=parseFloat(capsule.height)||46
+            x=r.right+4-w;y=r.top+r.height/2+3-h/2
+          }
+          group.style.setProperty('--liquid-hotspot-x',Math.max(0,Math.min(100,(event.clientX-x)/Math.max(1,w)*100))+'%')
+          group.style.setProperty('--liquid-hotspot-y',Math.max(0,Math.min(100,(event.clientY-y)/Math.max(1,h)*100))+'%')
+          group.classList.add('liquid-hotspot');liquidHotspotGroup=group
+        }else if(next.matches('.icon,.tabs .plus,.primary,.secondary,.chips button,.segment button')){
+          const r=next.getBoundingClientRect()
+          next.style.setProperty('--liquid-touch-x',Math.max(0,Math.min(100,(event.clientX-r.left)/Math.max(1,r.width)*100))+'%')
+          next.style.setProperty('--liquid-touch-y',Math.max(0,Math.min(100,(event.clientY-r.top)/Math.max(1,r.height)*100))+'%')
+        }
+      }
       pressed?.classList.add('pressed')
     },
     true,
   )
   function release() {
+    if(liquidHotspotGroup){liquidHotspotGroup.classList.remove('liquid-hotspot');liquidHotspotGroup=null}
     const el = pressed
     pressed = null
     if (el)
@@ -237,6 +408,21 @@ const motion = (() => {
   }
   for (const name of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(name, release)
 
+  // The row itself declares that it opens a More dialog. No stale action
+  // allowlist (or date suffix) can leave its chevron behind.
+  const clearMoreChevron=()=>app.querySelectorAll('.more-opening').forEach(el=>el.classList.remove('more-opening'))
+  document.addEventListener('click',event=>{
+    const row=event.target.closest('#app .panel > .more-chevron[data-do]')
+    if(!row)return
+    clearMoreChevron();row.classList.add('more-opening')
+  },true)
+  document.addEventListener('close',event=>{
+    if(!event.target.matches?.('#sheet,#theme-dialog'))return
+    // A close event from an older surface may arrive during a reentry.
+    // Only clear when both actual More surfaces have truly closed.
+    if(!document.querySelector('#sheet[open],#theme-dialog[open]'))clearMoreChevron()
+  },true)
+
   // Match vertices at both sets of x coordinates, including interrupted transitions.
   function plot(root, prior) {
     const line = root.querySelector('polyline')
@@ -245,7 +431,7 @@ const motion = (() => {
     const dot = root.querySelector('circle')
     const axis = root.querySelector('path')
     const final = line.getAttribute('points')
-    const polygon = area.getAttribute('points')
+    const polygon = area.getAttribute('points'),finalAxis=axis.getAttribute('d')
     const read = text => text.split(' ').map(pair => pair.split(',').map(Number))
     const a = read(prior), b = read(final)
     const xs = [...new Set([...a, ...b].map(p => p[0]))].sort((x,y) => x-y)
@@ -258,11 +444,19 @@ const motion = (() => {
       })
     }
     const start = sample(a), end = sample(b)
+    const config=preference('list')
+    const duration=Math.max(50,Math.min(700,245*(Number(config.durationScale)||1)))
+    const curve=boundedCurve(config.easing)
     const time = performance.now()
     let finished = false
     function frame(now) {
       if (finished || !line.isConnected) return
-      const t = reduced.matches ? 1 : 1 - Math.pow(Math.max(0, 1-(now-time)/245), 3)
+      // A scrubbed point describes the real data, never a morph interpolation.
+      // Finish the chart geometry without moving the user's selected marker.
+      if(root.querySelector('.chart.pulse-active')){
+        line.setAttribute('points',final);area.setAttribute('points',polygon);axis.setAttribute('d',finalAxis);finished=true;return
+      }
+      const t=isReduced('list')?1:curveProgress(curve,(now-time)/duration)
       const ys = start.map((y,i) => y + (end[i]-y)*t)
       const points = xs.map((x,i) => x + ',' + ys[i]).join(' ')
       line.setAttribute('points', t === 1 ? final : points)
@@ -272,7 +466,7 @@ const motion = (() => {
       if (t < 1) requestAnimationFrame(frame)
       else finished = true
     }
-    root.querySelector('input').addEventListener('input', () => frame(time + 245), { once: true })
+    root.querySelector('input')?.addEventListener('input', () => frame(time + duration), { once: true })
     frame(time)
   }
 
@@ -282,7 +476,10 @@ const motion = (() => {
   // focus-ring response instead, with no changed text, caret or layout.
   const fieldAnimations = new WeakMap()
   function typed(field, inserted) {
-    if(isReduced('text') || !inserted || inserted.length>2 || !field || !field.isConnected || document.activeElement!==field) return
+    if(!inserted || inserted.length>2 || !field || !field.isConnected || document.activeElement!==field) return
+    // The theme sample reflects the unsaved draft; all actual fields retain saved motion.
+    const config=field.hasAttribute('data-theme-preview-input') ? (window.theme?.previewMotion?.('text') || preference('text')) : preference('text')
+    if(reduced.matches || config.preset==='instant') return
     if(field.dataset.moneyBound || field.matches('[inputmode=numeric],[inputmode=decimal],[inputmode=tel],[name=amount],[name=advance],[name=phone]'))return
     if(!field.matches('input:not([type]),input[type=text],input[type=search],textarea'))return
     const prior=fieldAnimations.get(field)
@@ -290,7 +487,7 @@ const motion = (() => {
     prior?.cancel()
     const base=getComputedStyle(field).boxShadow
     const ring='0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent)'
-    const duration=Math.max(100,Math.min(220,160*(Number(preference('text').durationScale)||1)))
+    const duration=Math.max(100,Math.min(220,160*(Number(config.durationScale)||1)))
     const fx=field.animate([{boxShadow:from},{boxShadow:ring,offset:.35},{boxShadow:base}],{duration,easing:'ease-out'})
     fieldAnimations.set(field,fx)
     fx.onfinish=()=>{if(fieldAnimations.get(field)===fx)fieldAnimations.delete(field)}
@@ -303,6 +500,8 @@ const motion = (() => {
   function blinkEye(button,hidden) {
     if(!button)return
     button.setAttribute('aria-pressed',String(hidden));button.setAttribute('aria-label',hidden?'Показать суммы':'Скрыть суммы')
+    const caption=button.querySelector('.privacy-label')
+    if(caption)caption.textContent=hidden?'Показать суммы':'Скрыть суммы'
     const body=button.querySelector('.eye-body'), slash=button.querySelector('.eye-slash')
     if(!body||!slash)return
     const previous=blinkAnimations.get(button)
@@ -396,23 +595,82 @@ const motion = (() => {
   }
   function rollTime(el,value,initial=false) {
     if(!el)return
-    const before=el.dataset.time||el.textContent
-    if(before===value && (el.textContent===value || rolling.has(el)))return
+    const before=el.dataset.time??el.textContent
+    const pending=rolling.get(el)
+    const parse=v=>/^\d{1,2}:\d{2}$/.test(String(v))?String(v).split(':').map(Number).reduce((h,m)=>h*60+m):NaN
+    const end=parse(value)
+    const stop=state=>{
+      if(!state)return
+      state.animation.onfinish=state.animation.oncancel=null
+      state.animation.cancel()
+      reduced.removeEventListener?.('change',state.onReduction)
+      if(rolling.get(el)===state)rolling.delete(el)
+    }
+    const finish=()=>{stop(rolling.get(el));el.textContent=value}
     el.dataset.time=value
-    rolling.get(el)?.forEach(a=>a.cancel())
-    el.textContent=value
-    if(initial||before===value||isReduced('text'))return
-    const parse=v=>{const [h,m]=v.split(':').map(Number);return h*60+m}
-    const diff=Math.abs(parse(before)-parse(value))||0
-    const count=Math.max(2,Math.min(8,Math.ceil(diff/60)))
-    const start=parse(before),end=parse(value)
-    if(!Number.isFinite(start)||!Number.isFinite(end))return
-    const wrap=document.createElement('span');wrap.className='time-reel';wrap.setAttribute('aria-hidden','true')
-    const values=Array.from({length:count+1},(_,i)=>time(Math.round(start+(end-start)*i/count)))
-    values.forEach(v=>{const line=document.createElement('span');line.textContent=v;wrap.append(line)})
-    el.replaceChildren(wrap)
-    const a=animate(wrap,[{transform:'translateY(0)'},{transform:`translateY(-${count*100/(count+1)}%)`}],Math.max(180,380-diff*.20),0,undefined,'text')
-    if(a){rolling.set(el,[a]);a.onfinish=()=>{if(el.firstElementChild===wrap){el.textContent=value;rolling.delete(el)}}}else el.textContent=value
+    if(initial||isReduced('text')||!Number.isFinite(end)){finish();return}
+    if(before===value && (el.textContent===value||pending))return
+    // Snapshot the currently painted one/two lines and their fractional
+    // translation BEFORE cancelling. Retarget from pixels, not the previous
+    // requested value; a rapid sequence must never jump to an unseen time.
+    let wrap=pending?.wrap, retained=[], fraction=0, start=parse(before)
+    if(wrap?.parentNode===el && wrap.children.length){
+      const lines=[...wrap.children], row=lines[0].getBoundingClientRect().height
+      if(row>0){
+        let translate=0
+        try{translate=new DOMMatrixReadOnly(getComputedStyle(wrap).transform).m42}catch{}
+        const pos=Math.max(0,Math.min(lines.length-1,-translate/row))
+        const index=Math.floor(pos)
+        fraction=pos-index
+        retained=[lines[index]]
+        if(fraction>0.0001 && lines[index+1])retained.push(lines[index+1])
+        else fraction=0
+        const first=parse(retained[0].textContent),second=parse(retained.at(-1).textContent)
+        start=first+(second-first)*fraction
+      }
+    }
+    stop(pending)
+    if(!Number.isFinite(start)){el.textContent=value;return}
+    if(!retained.length){
+      if(before===value){el.textContent=value;return}
+      wrap=document.createElement('span');wrap.className='time-reel';wrap.setAttribute('aria-hidden','true')
+      const row=document.createElement('span');row.textContent=before
+      retained=[row];el.replaceChildren(wrap)
+    }
+    const rowText=retained.map(line=>line.textContent)
+    let targetIndex=rowText.indexOf(value), lines=[...retained]
+    const diff=Math.abs(start-end)
+    if(targetIndex<0){
+      const from=parse(rowText.at(-1))
+      if(!Number.isFinite(from)){el.textContent=value;return}
+      const count=Math.max(2,Math.min(8,Math.ceil(Math.abs(from-end)/60)))
+      for(let i=1;i<=count;i++){
+        const text=i===count?value:time(Math.round(from+(end-from)*i/count))
+        if(lines.at(-1)?.textContent===text)continue
+        const line=document.createElement('span');line.textContent=text;lines.push(line)
+      }
+      targetIndex=lines.length-1
+    }
+    // Reuse both visible nodes where possible; set the new percentage for
+    // their unchanged relative pixel position synchronously with the DOM.
+    wrap.replaceChildren(...lines)
+    const translation=position=>`translateY(${-position*100/lines.length}%)`
+    wrap.style.transform=translation(fraction)
+    const rows=Math.abs(targetIndex-fraction)
+    if(rows<.0001){el.textContent=value;return}
+    const config=preference('text'),curve=boundedCurve(config.easing)
+    const easing=curve?'cubic-bezier('+curve.join(',')+')':config.easing==='linear'?'linear':ease
+    const duration=Math.max(65,Math.min(700,Math.max(90,Math.max(180,380-diff*.20)*Math.min(rows,1))*(Number(config.durationScale)||1)))
+    // Direct bounded easing: generic bounce/blur can overshoot an exact
+    // clipped reel endpoint, temporarily erasing part of the final glyph.
+    let animation
+    try{animation=wrap.animate([{transform:translation(fraction)},{transform:translation(targetIndex)}],{duration,easing,fill:'both'})}catch{el.textContent=value;return}
+    const state={animation,wrap,onReduction:null}
+    const settle=()=>{if(rolling.get(el)===state){stop(state);if(el.firstElementChild===wrap)el.textContent=value}}
+    state.onReduction=()=>{if(reduced.matches)settle()}
+    rolling.set(el,state)
+    animation.onfinish=animation.oncancel=settle
+    reduced.addEventListener?.('change',state.onReduction)
   }
   // A measured disclosure body stays in layout during transition. Native
   // details semantics remain, including keyboard activation and validation.
@@ -436,18 +694,19 @@ const motion = (() => {
         const target=closing?0:body.getBoundingClientRect().height
         if(isReduced('list')){details.open=!closing;details.classList.remove('folding');body.classList.remove('animating');disclosureAnimations.delete(details);return}
         const frames=closing?[{height:height+'px',opacity},{height:height+'px',opacity:0,offset:.3},{height:'0px',opacity:0}]:[{height:height+'px',opacity:0},{height:target+'px',opacity:0,offset:.62},{height:target+'px',opacity:1}]
-        const animation=body.animate(frames,{duration:245*(Number(preference('list').durationScale)||1),easing:'linear',fill:'both'})
+        const animation=staged(body,frames,245,'list')
+        if(!animation){details.open=!closing;details.classList.remove('folding');body.style.height='';body.classList.remove('animating');disclosureAnimations.delete(details);return}
         const state={animation,opening:!closing,children:[]};disclosureAnimations.set(details,state)
         details.classList.toggle('folding',closing); body.classList.add('animating')
         if(!closing && details.classList.contains('analytics')){
           const labels=body.querySelectorAll('.metric-label,h3'), numbers=body.querySelectorAll('.metric-value')
-          const delay=245*(Number(preference('list').durationScale)||1)*.62
+          const delay=Number(animation.effect.getTiming().duration)*.62
           labels.forEach((v,i)=>state.children.push(animate(v,[{opacity:0,translate:'0 -4px',filter:'blur(3px)'},{opacity:1,translate:'0 0',filter:'blur(0px)'}],115,delay+Math.min(i*16,70),undefined,'text')))
           numbers.forEach((v,i)=>state.children.push(animate(v,[{opacity:0,translate:'0 -5px'},{opacity:1,translate:'0 0'}],135,delay+Math.min(125+i*12,185),undefined,'text')))
           disclosureChildren.set(details,state.children)
         }
-        if(animation)animation.onfinish=()=>{if(disclosureAnimations.get(details)===state){details.open=!closing;details.classList.remove('folding');body.style.height='';body.classList.remove('animating');animation.cancel();disclosureAnimations.delete(details)}}
-        else {details.open=!closing;details.classList.remove('folding');body.classList.remove('animating')}
+        const settle=()=>{if(disclosureAnimations.get(details)===state){details.open=!closing;details.classList.remove('folding');body.style.height='';body.classList.remove('animating');disclosureAnimations.delete(details);animation.onfinish=animation.oncancel=null;animation.cancel()}}
+        animation.onfinish=animation.oncancel=settle
       }
     }
   }
@@ -455,21 +714,92 @@ const motion = (() => {
     if(!row||row.dataset.snapBound)return
     row.dataset.snapBound='1'
     let timer
-    row.addEventListener('scroll',()=>{
+    const held=new Set()
+    function scheduleSnap(){
       clearTimeout(timer)
+      if(held.size||!row.isConnected)return
       timer=setTimeout(()=>{
-        if(!row.children.length)return
+        if(held.size||!row.isConnected||!row.children.length)return
         const first=row.children[0],step=(row.children[1]?.offsetLeft||first.offsetLeft+first.offsetWidth)-first.offsetLeft
         if(!step)return
-        const max=row.scrollWidth-row.clientWidth
+        const max=Math.max(0,row.scrollWidth-row.clientWidth)
         const desired=Math.max(0,Math.min(max,Math.round(row.scrollLeft/step)*step))
         if(Math.abs(row.scrollLeft-desired)>2) row.scrollTo({left:desired,behavior:isReduced('list')?'instant':'smooth'})
       },90)
+    }
+    // A held finger owns the carousel even when it is momentarily still.
+    // Debounce only after release; native inertial scrolling re-arms it.
+    row.addEventListener('touchstart',event=>{
+      for(const touch of event.changedTouches)held.add(touch.identifier)
+      clearTimeout(timer)
     },{passive:true})
+    for(const type of ['touchend','touchcancel'])row.addEventListener(type,event=>{
+      for(const touch of event.changedTouches)held.delete(touch.identifier)
+      if(!event.touches.length)held.clear()
+      if(!held.size)scheduleSnap()
+    },{passive:true})
+    row.addEventListener('scroll',scheduleSnap,{passive:true})
   }
-  let swipeGesture, ignoreSwipeUntil=0, ignoreSwipeRow, deletingRow
+  let swipeGesture, ignoreSwipeUntil=0, ignoreSwipeRow, deletingRow, deletionWaitUntil=0
+  // A blocked gesture deliberately retains the native tap target. Capture
+  // terminal events globally only for cleanup, including mouse release
+  // outside its row, and never capture the pointer to a different element.
+  let blockedClickUntil=0, syntheticTapUntil=0
+  // A verified neighbour tap may open its sheet before the browser emits
+  // the delayed native click. Consume only that trusted pointer click,
+  // anywhere it lands, never keyboard or programmatic activation.
+  function suppressRetargetedTouchClick(){syntheticTapUntil=performance.now()+120}
+  function activateVerifiedTouch(target){
+    if(!target?.isConnected)return
+    suppressRetargetedTouchClick()
+    target.click()
+  }
+  document.addEventListener('pointerdown',e=>{
+    if(e.isTrusted&&e.isPrimary&&e.button===0)syntheticTapUntil=0
+  },{capture:true,passive:true})
+  document.addEventListener('click',e=>{
+    if(e.isTrusted&&e.detail>0&&performance.now()<syntheticTapUntil){
+      syntheticTapUntil=0;e.preventDefault();e.stopImmediatePropagation()
+    }
+  },true)
+  function releaseBlockedSwipe(g,consume){
+    if(swipeGesture!==g)return
+    swipeGesture=null
+    deletionWaitUntil=performance.now()+80
+    if(consume){blockedClickUntil=performance.now()+400;ignoreSwipeUntil=blockedClickUntil;ignoreSwipeRow=g.row}
+  }
+  document.addEventListener('pointermove',e=>{
+    const g=swipeGesture
+    if(g?.blocked&&g.id===e.pointerId&&Math.hypot(e.clientX-g.x,e.clientY-g.y)>9)g.moved=true
+  },{capture:true,passive:true})
+  for(const type of ['pointerup','pointercancel'])document.addEventListener(type,e=>{
+    const g=swipeGesture
+    if(g?.blocked&&g.id===e.pointerId&&!g.row.contains(e.target))releaseBlockedSwipe(g,true)
+  },{capture:true,passive:true})
+  window.addEventListener('blur',()=>{
+    const g=swipeGesture
+    if(g?.blocked)releaseBlockedSwipe(g,true)
+  })
   function swipeBusy(){return !!deletingRow?.isConnected}
   function consumedSwipe(e){return performance.now()<ignoreSwipeUntil && e.target.closest('.swipe-row')===ignoreSwipeRow && !e.target.closest('.swipe-access')}
+  // The committed row may still be collapsing while a neighbour is tapped.
+  // Read the action from that exact record; its payment index can have shifted
+  // if the outgoing row is another receipt of the same visit.
+  function swipeClickAction(e,target){
+    const row=e.target.closest('.swipe-row')
+    const action=target?.dataset.do
+    if(!row)return action
+    if(row===deletingRow||consumedSwipe(e)||(e.detail>0&&performance.now()<blockedClickUntil))return null
+    if(!swipeBusy())return action
+    if(!target?.classList.contains('record'))return null
+    const [kind,uid,index]=action.split(':')
+    const [removedKind,removedUid,removedIndex]=deletingRow.querySelector('.swipe-delete').dataset.do.split(':')
+    if(kind==='adjust'&&removedKind==='deletepayment'&&uid===removedUid){
+      if(Number(index)===Number(removedIndex))return null
+      if(Number(index)>Number(removedIndex))return kind+':'+uid+':'+(Number(index)-1)
+    }
+    return action
+  }
   function bindSwipe(root){
     for(const row of root.querySelectorAll('.operations .swipe-row')){
       if(row.dataset.swipeBound)continue;row.dataset.swipeBound='1'
@@ -571,7 +901,14 @@ const motion = (() => {
               row.style.setProperty('--swipe-icon-opacity','0')
               const t=Math.min(1,(elapsed-slide-fade)/collapse)
               row.style.height=(h*Math.pow(1-t,2))+'px'
-              if(t===1){finish();return}
+              if(t===1){
+                // Keep the intended neighbour mounted until native click
+                // dispatch following its active pointer sequence.
+                if((swipeGesture?.blocked&&swipeGesture.row.isConnected)||performance.now()<deletionWaitUntil){
+                  frame=requestAnimationFrame(tick);return
+                }
+                finish();return
+              }
             }
           }
           frame=requestAnimationFrame(tick)
@@ -579,13 +916,23 @@ const motion = (() => {
         frame=requestAnimationFrame(tick)
       }
       row.addEventListener('pointerdown',e=>{
-        if(!e.isPrimary||e.button!==0||e.target.closest('.swipe-access')||swipeBusy())return
+        if(!e.isPrimary||e.button!==0||e.target.closest('.swipe-access')||row===deletingRow)return
+        blockedClickUntil=0
+        if(ignoreSwipeRow===row)ignoreSwipeUntil=0
+        if(swipeBusy()){
+          swipeGesture={row,id:e.pointerId,x:e.clientX,y:e.clientY,blocked:true,moved:false,target:e.target.closest('.record')}
+          return
+        }
         cancelAnimationFrame(frame);if(Math.abs(x)<1)measure()
         swipeGesture={row,id:e.pointerId,x:e.clientX,y:e.clientY,start:x,accepted:false,raw:0}
       })
       row.addEventListener('pointermove',e=>{
         const g=swipeGesture;if(!g||g.row!==row||g.id!==e.pointerId)return
         const dx=e.clientX-g.x,dy=e.clientY-g.y
+        if(g.blocked){
+          if(Math.hypot(dx,dy)>9)g.moved=true
+          return
+        }
         if(!g.accepted){if(Math.abs(dy)>10&&Math.abs(dy)>Math.abs(dx)){swipeGesture=null;settle();return}if(Math.abs(dx)<9||Math.abs(dx)<Math.abs(dy)*1.2)return;g.accepted=true;row.setPointerCapture(e.pointerId)}
         g.raw=dx
         const max=row.offsetWidth*.85, raw=g.start+dx, value=Math.sign(raw)*Math.min(max,Math.abs(raw)>max*.65?max*.65+(Math.abs(raw)-max*.65)*.34:Math.abs(raw))
@@ -594,7 +941,20 @@ const motion = (() => {
       function end(e){
         if(e.type==='lostpointercapture'&&e.target!==row)return
         const g=swipeGesture;if(!g||g.row!==row||g.id!==e.pointerId)return
-        swipeGesture=null;if(!g.accepted){settle();return}
+        if(g.blocked){
+          const tap=e.type==='pointerup'&&!g.moved&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<=9
+            &&g.target?.isConnected&&g.target===e.target.closest('.record')
+          releaseBlockedSwipe(g,!tap)
+          if(tap&&e.pointerType==='touch'){
+            // After a handled swipe some touch engines suppress the next
+            // native click entirely. Dispatch this independently verified
+            // stationary tap to the exact record, once, before reconciliation.
+            activateVerifiedTouch(g.target)
+          }
+          return
+        }
+        swipeGesture=null
+        if(!g.accepted){settle();return}
         ignoreSwipeUntil=performance.now()+400;ignoreSwipeRow=row
         const raw=e.type==='pointerup'?e.clientX-g.x:g.raw
         if(e.type==='pointerup'&&Math.abs(raw)>row.clientWidth*.5){
@@ -606,5 +966,5 @@ const motion = (() => {
       actions.forEach(a=>a.addEventListener('click',()=>settle()))
     }
   }
-  return { fit, plot, render, openSheet, closeSheet, refresh, track, selectTab, animate, isReduced, typed, blinkEye, rollMoney, rollTime, setupDetails, bindChips, bindSwipe, consumedSwipe, swipeBusy }
+  return { fit, plot, render, openSheet, closeSheet, refresh, track, selectTab, animate, staged, isReduced, typed, blinkEye, rollMoney, rollTime, setupDetails, bindChips, liquidChips, bindSwipe, consumedSwipe, swipeBusy, swipeClickAction, activateVerifiedTouch, suppressRetargetedTouchClick }
 })()

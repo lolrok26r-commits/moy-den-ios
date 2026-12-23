@@ -10,3 +10,12 @@
 .notify-settings button[hidden]{display:none}.notify-server summary{font-weight:600;color:var(--accent)}.notify-server[open]>:not(summary){margin-block-start:10px}
 #sheet .notify-foot{font-size:13px;padding:1px 5px}
 @media (max-width:375px){.notify-card,.notify-server{padding:13px}.notify-choice{font-size:14px}}
+
+/* Local reminder controls share the existing light, unobtrusive settings card. */
+.notify-local-choice{border-top:1px solid var(--line);padding-top:6px;gap:12px}
+.notify-local-choice span{min-width:0;line-height:1.35}
+.notify-local-choice .check-control{flex:none;margin-inline-end:3px}
+#sheet .notify-local-state{font-size:13px;color:var(--muted);margin-block:0}
+.notify-subhead{border-top:1px solid var(--line);padding-top:13px;margin-top:3px}
+#app .recovery-status{padding-top:8px;border-top:1px solid var(--line);font-size:14px;line-height:1.5}
+#app .recovery-status strong{color:var(--ink);font-weight:600}

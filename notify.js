@@ -3,11 +3,14 @@
 const reminders = (() => {
   'use strict'
   const key = 'atelier-reminders-v1:' + new URL('./', location.href).pathname
-  const defaults = { lead: 15, server: '', token: '', synced: 0 }
+  const defaults = { lead: 15, server: '', token: '', synced: 0, localEnabled: false }
   let settings = { ...defaults }
   try { settings = { ...defaults, ...JSON.parse(localStorage.getItem(key) || '{}') } } catch {}
   const leads = [5, 10, 15, 30, 60]
   if (!leads.includes(settings.lead)) settings.lead = 15
+  settings.localEnabled = settings.localEnabled === true
+  const ledgerKey = key + ':shown'
+  let localPresenter, localStatus = ''
   let records = [], root, registration, pending, lastSignature, syncTimer, syncing = false, syncAgain = false
   let status = '', busy = false
   const supported = () => window.isSecureContext && 'Notification' in window && 'serviceWorker' in navigator
@@ -28,6 +31,56 @@ const reminders = (() => {
       .filter(x => Number.isFinite(x.start) && x.start > now && x.start <= now + 30 * 86400000)
       .sort((a, b) => a.start - b.start)
   }
+  // Local reminders are opt-in, generic, and shown only while the app is visible.
+  // A durable id/start ledger prevents repeats on renders, lead changes, and reload.
+  function localDue(items, lead, now = Date.now(), ledger = {}) {
+    if (!leads.includes(lead)) return []
+    return upcoming(items, now).filter(x => x.start <= now + lead * 60000 && !Object.hasOwn(ledger, x.id + ':' + x.start))
+  }
+  function shownLedger(now) {
+    const raw = localStorage.getItem(ledgerKey)
+    if (!raw) return { raw: null, values: {} }
+    if (raw.length > 100000) throw Error('ledger limit')
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('ledger malformed')
+    const values = {}
+    for (const [id, start] of Object.entries(parsed)) {
+      if (!/^[-a-f0-9]{36}:\d+$/.test(id) || !Number.isSafeInteger(start) || id.split(':').at(-1) !== String(start)) throw Error('ledger malformed')
+      if (start >= now - 48 * 3600000) values[id] = start
+    }
+    if (Object.keys(values).length > 512) throw Error('ledger limit')
+    return { raw, values }
+  }
+  function checkLocal(now = Date.now()) {
+    if (!settings.localEnabled || document.hidden || !localPresenter?.canShow()) return false
+    let before, serialized
+    try {
+      before = shownLedger(now)
+      const due = localDue(records, settings.lead, now, before.values)
+      if (!due.length) { localStatus = ''; draw(); return false }
+      const values = { ...before.values }
+      for (const x of due) values[x.id + ':' + x.start] = x.start
+      // Bounded storage, keep every current/upcoming marker; old completed markers can be dropped.
+      for (const [id, start] of Object.entries(values).sort((a,b) => a[1] - b[1])) {
+        if (Object.keys(values).length <= 512 || start > now) break
+        delete values[id]
+      }
+      if (Object.keys(values).length > 512) throw Error('ledger limit')
+      serialized = JSON.stringify(values)
+      // Never display if the deduplication state cannot be persisted.
+      localStorage.setItem(ledgerKey, serialized)
+      if (localStorage.getItem(ledgerKey) !== serialized) throw Error('ledger persistence')
+      localPresenter.show({ count: due.length, minutes: Math.max(1, Math.ceil((due[0].start - now) / 60000)) })
+      localStatus = ''; draw(); return true
+    } catch {
+      // Do not erase another window's newer ledger; on failure, the existing state remains intact.
+      try { if (serialized && localStorage.getItem(ledgerKey) === serialized) { if (before.raw === null) localStorage.removeItem(ledgerKey); else localStorage.setItem(ledgerKey, before.raw) } } catch {}
+      localStatus = 'Не удалось сохранить отметку напоминания. Проверьте свободное место и повторите.'
+      draw(); return false
+    }
+  }
+  function setLocalPresenter(presenter) { localPresenter = presenter }
+  setInterval(() => checkLocal(), 10000)
   const text = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
   const control = (action, label, cls = 'secondary') => `<button type="button" class="${cls} notify-action" data-reminder="${action}">${label}</button>`
   function stateText() {
@@ -44,6 +97,10 @@ const reminders = (() => {
     if (!root?.isConnected) return
     const output = root.querySelector('[data-reminder-status]')
     output.textContent = stateText()
+    const local = root.querySelector('[data-reminder-local]')
+    if (local) local.checked = settings.localEnabled
+    const localOutput = root.querySelector('[data-reminder-local-status]')
+    if (localOutput) localOutput.textContent = localStatus || (settings.localEnabled ? 'Включено · только когда приложение открыто' : 'Выключено · не требует разрешения iOS')
     root.querySelectorAll('[data-reminder]').forEach(btn => {
       const a = btn.dataset.reminder
       btn.disabled = busy || (a === 'permission' && (!canPush() || permission() !== 'default' || !registration)) ||
@@ -66,7 +123,9 @@ const reminders = (() => {
     show('Напоминания', `<section class="notify-settings">
       <div class="notify-card"><div class="notify-head"><span class="notify-glyph" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></span><div><h3>До записи</h3><p>Предупреждение заранее</p></div></div>
       <label class="notify-choice">За сколько минут<select data-reminder-lead aria-label="Время напоминания">${leads.map(n => `<option value="${n}"${n === settings.lead ? ' selected' : ''}>${n} мин.</option>`).join('')}</select></label>
-      <p class="notify-status" role="status" data-reminder-status></p>
+      <label class="notify-choice notify-local-choice"><span>Напоминания в приложении</span><span class="check-control"><input type="checkbox" data-reminder-local${settings.localEnabled ? ' checked' : ''}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12L10 17L19 7"/></svg></span></label>
+      <p class="notify-local-state" role="status" data-reminder-local-status></p><p>Показываем краткое напоминание без имени, телефона и суммы. При закрытом приложении этот способ не работает.</p>
+      <h3 class="notify-subhead">Системные уведомления</h3><p class="notify-status" role="status" data-reminder-status></p>
       ${control('permission', 'Разрешить уведомления', 'primary')}${control('test', 'Проверить уведомление')}
       <p>Проверка отправляет одно пробное уведомление сейчас, но не включает расписание.</p></div>
       <div class="notify-card"><h3>Календарь iPhone</h3><p>Экспортируйте предстоящие записи на 30 дней с выбранным временем напоминания. В файл попадут только даты и время. В Календаре нужно включить уведомления.</p><p>Это снимок расписания: после переноса или удаления записи обновите её в Календаре вручную. Не импортируйте один и тот же файл повторно.</p>${control('calendar', `Экспорт в календарь · ${count}`, 'secondary')}</div>
@@ -79,8 +138,17 @@ const reminders = (() => {
       if (e.target.matches('[data-reminder-lead]')) {
         const lead = Number(e.target.value)
         if (!leads.includes(lead)) return
+        const old = settings.lead
         settings.lead = lead
-        lastSignature = undefined; save(); refresh(getRecords())
+        if (!save()) { settings.lead = old; e.target.value = old; draw(); return }
+        lastSignature = undefined; refresh(getRecords())
+      }
+      if (e.target.matches('[data-reminder-local]')) {
+        const old = settings.localEnabled
+        settings.localEnabled = e.target.checked
+        localStatus = ''
+        if (!save()) { settings.localEnabled = old; localStatus = 'Не удалось сохранить настройку.' }
+        draw(); refresh(getRecords())
       }
     })
     root.addEventListener('input', e => {
@@ -208,6 +276,8 @@ const reminders = (() => {
   }
   function refresh(items) {
     records = items || []
+    // Let the caller finish its save/navigation toast first; do not mark a reminder that gets overwritten.
+    if (settings.localEnabled) setTimeout(() => checkLocal(), 0)
     if (!settings.token) return
     clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 400)
   }
@@ -228,5 +298,5 @@ const reminders = (() => {
     } catch { status = 'Не удалось отключить сервер. Повторите при доступе к интернету; до подтверждения старые напоминания возможны.' }
     finally { busy = false; draw() }
   }
-  return { open, refresh, calendarText, schedule, upcoming }
+  return { open, refresh, calendarText, schedule, upcoming, localDue, checkLocal, setLocalPresenter }
 })()
