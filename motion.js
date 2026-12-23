@@ -162,7 +162,9 @@ const motion = (() => {
         const quick = el.parentElement.querySelector('.quick')
         const check = quick?.querySelector('path')
         if (check) {
-          animate(quick, [{ backgroundColor: '#aa45110c', color: '#a74115' },
+          // The hourly shortcut now uses the current event/theme palette.
+          // Keep the check stroke animation without flashing schedule-default colors.
+          if(!quick.closest('.timeline'))animate(quick, [{ backgroundColor: '#aa45110c', color: '#a74115' },
             { backgroundColor: '#26824910', color: '#226431' }], 240)
           animate(check, [{ strokeDasharray: '24', strokeDashoffset: '24' },
             { strokeDasharray: '24', strokeDashoffset: '0' }], 215, 95)

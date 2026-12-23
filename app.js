@@ -2,7 +2,7 @@ const app = document.querySelector('#app')
 const sheet = document.querySelector('#sheet')
 const notice = document.querySelector('#notice')
 const storageKey = 'atelier-v1:' + new URL('./', location.href).pathname
-const BUILD_VERSION='crystal-9.13'
+const BUILD_VERSION='crystal-9.13.1'
 const pad = (n) => String(n).padStart(2, '0')
 const dateKey = (d) => [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
 const today = () => dateKey(new Date())
@@ -618,9 +618,12 @@ function hourly(list) {
     const laneClass=lanes>1?' day-overlap day-lanes-'+lanes:''
     const laneStyle=lanes>1?`left:calc(${lane*100/lanes}% + ${52*(1-lane/lanes)+1}px);width:calc(${100/lanes}% - ${52/lanes+2}px);right:auto;`:''
     const name=clientName(x.client)||x.title
+    const complete=x.type==='visit'&&paid(x)===x.amount
+    const quick=x.type==='visit'?button('quick:'+x.id,complete?icon('check'):'₽','quick',(complete?'Изменить оплату визита':'Оплата визита')+' · '+time(x.start)+' · '+name):''
     const heading=lanes>=3?esc(x.type==='block'?x.title:(name.trim().split(/\s+/)[0]||name)):`${time(x.start)} · ${esc(name)}`
-    return `<div class="bar ${x.type==='block'?'bar-block':''} ${x.duration <= 35 ? 'compact' : ''} ${paid(x) && paid(x) === x.amount ? 'settled' : ''}${timelineBarDensity(timelineBarHeight(x.duration))}${laneClass}" data-start="${x.start}" data-duration="${x.duration}" style="top:${x.start * scale}px;height:${timelineBarHeight(x.duration)}px${laneStyle?';'+laneStyle:''}">
+    return `<div class="bar ${x.type==='block'?'bar-block':''} ${x.duration <= 35 ? 'compact' : ''} ${paid(x) && paid(x) === x.amount ? 'settled' : ''}${complete?' timeline-paid':''}${timelineBarDensity(timelineBarHeight(x.duration))}${laneClass}" data-start="${x.start}" data-duration="${x.duration}" style="top:${x.start * scale}px;height:${timelineBarHeight(x.duration)}px${laneStyle?';'+laneStyle:''}">
  <button type="button" class="event" data-do="edit:${x.id}" aria-label="${esc(time(x.start)+'–'+time(end(x))+' · '+[clientName(x.client),x.title].filter(Boolean).join(' · ')+(x.type==='block'?' · Открыть перерыв':' · Открыть запись'))}"><b>${heading}</b>${x.duration >= 25 ? `<small>${x.type==='block'?'':esc(x.title)+' · '}<span class="drag-end">${time(end(x))}</span> ${x.amount ? '<span class="price">'+rub(x.amount)+'</span>' : ''}</small>` : ''}</button>
+ ${quick}
  <button type="button" class="drag" data-do="move:${x.id}" aria-label="${esc((x.type==='block'?'Перенести перерыв':'Перенести визит')+' · '+time(x.start)+' · '+(clientName(x.client)||x.title))}">${icon('move')}</button></div>`
   })
   return `<div class="timeline" role="region" tabindex="0" aria-label="Календарь по часам. Разведите или сведите два пальца для масштаба; с клавиатуры используйте плюс или минус." style="height:${1440 * scale}px" data-scale="${scale}">${hours.join('')}${blocks.join('')}
@@ -4767,7 +4770,7 @@ function more() {
   ${button('export', 'Сохранить резервную копию', 'primary')}${button('import', 'Восстановить из файла', 'secondary')}<input hidden type="file" id="file" accept=".json,application/json">
   ${recoverySection()}
   <details><summary>Подсказки и установка</summary><p>В сетке часов разведите или сведите два пальца, чтобы изменить масштаб. Тяните за стрелки вверх и вниз в углу записи, чтобы перенести её.</p><p>В Safari нажмите «Поделиться» → «На экран Домой» → «Открыть как веб-приложение». Начните вести записи после запуска с иконки.</p></details>
-  <p id="offline">Проверяем доступ без интернета…</p><p class="build-label">Версия Crystal 9.13</p>${updateAvailable ? button('refreshApp','Установить обновление','secondary') : ''}</section>`
+  <p id="offline">Проверяем доступ без интернета…</p><p class="build-label">Версия Crystal 9.13.1</p>${updateAvailable ? button('refreshApp','Установить обновление','secondary') : ''}</section>`
 }
 
 async function discard() {

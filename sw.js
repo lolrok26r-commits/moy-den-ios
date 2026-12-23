@@ -1,6 +1,6 @@
 importScripts('./notify-sw.js')
 const prefix = 'atelier-' + self.registration.scope
-const version = 'crystal-9.13'
+const version = 'crystal-9.13.1'
 const cacheName = prefix + version
 const assets = [
   './',

@@ -313,3 +313,25 @@ html[data-theme-motion-icon=instant] #app .more-chevron > svg { transition:none!
    mobile tap flash while leaving keyboard focus and chevron motion intact. */
 details > summary { -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
 details > summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+
+/* Day timeline payment shortcut mirrors Schedule. Keep both controls inside
+   the actual proportional bar; very short/dense lanes retain the edit route. */
+#app .timeline .bar > .quick {
+  flex:0 0 44px;width:44px;height:44px;min-height:0;
+  display:grid;place-items:center;align-self:start;
+  margin:4px 2px 0 0;padding:0;line-height:1;
+}
+#app .timeline .bar > .drag {flex:0 0 44px;}
+#app .timeline .bar.timeline-paid > .quick {color:var(--green);background:#26824910;}
+#app .timeline[data-scale] .bar.zoom-dense > .quick {margin:0 2px 0 0;}
+#app .timeline[data-scale] .bar.zoom-compact > .quick {
+  height:100%;align-self:stretch;font-size:15px;
+}
+#app .timeline[data-scale] .bar.zoom-compact > .quick svg {
+  width:18px;height:18px;max-height:calc(100% - 2px);
+}
+#app .timeline[data-scale] .bar.zoom-micro > .quick {display:none;}
+@media (max-width:471px) {#app .timeline .bar.day-lanes-2 > .quick {display:none;}}
+@media (max-width:663px) {#app .timeline .bar.day-lanes-3 > .quick {display:none;}}
+@media (max-width:855px) {#app .timeline .bar.day-lanes-4 > .quick {display:none;}}
+@media (max-width:1047px) {#app .timeline .bar.day-lanes-5 > .quick {display:none;}}
